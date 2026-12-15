@@ -1,4 +1,4 @@
-name: Build Biggoj Android APK
+name: Build Biggoj Native APK
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       gradle_task:
-        description: "Gradle task to run inside android/"
+        description: "Gradle task inside android/"
         required: true
         default: "assembleDebug"
         type: choice
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 jobs:
-  build-apk:
+  build-android-apk:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,7 +39,7 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Verify Python codebase
+      - name: Verify Python backend
         run: |
           if [ -f "requirements.txt" ]; then
             python -m pip install --upgrade pip
@@ -80,7 +80,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew "${GRADLE_TASK}" --stacktrace
 
-      - name: Upload built APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: biggoj-apk-${{ inputs.gradle_task || 'assembleDebug' }}
