@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ValueCallback
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
@@ -14,6 +16,9 @@ import kotlin.coroutines.resume
 
 class BslBrowserController(private val webView: WebView) {
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var lastFinishedUrl: String = ""
 
     init {
         configureFor4GbRam(webView)
@@ -31,6 +36,15 @@ class BslBrowserController(private val webView: WebView) {
             setSupportMultipleWindows(false)
             mediaPlaybackRequiresUserGesture = true
         }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                lastFinishedUrl = url ?: ""
+            }
+        }
     }
 
     fun trimMemory() {
@@ -43,10 +57,37 @@ class BslBrowserController(private val webView: WebView) {
         }
     }
 
-    fun currentUrl(): String = webView.url ?: ""
-    fun pageTitle(): String = webView.title ?: ""
+    fun currentUrl(): String {
+        var url = ""
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            url = webView.url ?: lastFinishedUrl
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                url = webView.url ?: lastFinishedUrl
+                latch.countDown()
+            }
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        return url
+    }
 
-    fun navigate(urlOrQuery: String): JSONObject {
+    fun pageTitle(): String {
+        var title = ""
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            title = webView.title ?: ""
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                title = webView.title ?: ""
+                latch.countDown()
+            }
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        return title
+    }
+
+    suspend fun navigateAndWait(urlOrQuery: String, timeoutMs: Long = 8000L): JSONObject {
         val clean = urlOrQuery.trim()
         val finalUrl = when {
             clean.isEmpty() -> "https://lite.duckduckgo.com/lite/"
@@ -55,18 +96,51 @@ class BslBrowserController(private val webView: WebView) {
             else -> "https://lite.duckduckgo.com/lite/?q=${Uri.encode(clean)}"
         }
         mainHandler.post { webView.loadUrl(finalUrl) }
-        return JSONObject().put("ok", true).put("url", finalUrl)
+
+        var elapsed = 0L
+        while (elapsed < timeoutMs) {
+            delay(350L)
+            elapsed += 350L
+            val activeUrl = currentUrl()
+            val ready = evalJs("(function(){ return document.readyState || 'loading'; })()")
+                .getOrDefault("\"loading\"")
+                .contains("complete") || activeUrl.startsWith("https://") || activeUrl.startsWith("http://")
+            if (activeUrl.isNotBlank() && ready && elapsed >= 1050L) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("url", activeUrl)
+                    .put("title", pageTitle())
+                    .put("waited_ms", elapsed)
+            }
+        }
+        return JSONObject()
+            .put("ok", currentUrl().isNotBlank())
+            .put("url", currentUrl().ifBlank { finalUrl })
+            .put("title", pageTitle())
+            .put("waited_ms", elapsed)
     }
 
     fun goBack(): JSONObject {
-        val canGo = webView.canGoBack()
-        if (canGo) mainHandler.post { webView.goBack() }
+        var canGo = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            canGo = webView.canGoBack()
+            if (canGo) webView.goBack()
+            latch.countDown()
+        }
+        latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         return JSONObject().put("ok", true).put("navigated_back", canGo)
     }
 
     fun goForward(): JSONObject {
-        val canGo = webView.canGoForward()
-        if (canGo) mainHandler.post { webView.goForward() }
+        var canGo = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            canGo = webView.canGoForward()
+            if (canGo) webView.goForward()
+            latch.countDown()
+        }
+        latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         return JSONObject().put("ok", true).put("navigated_forward", canGo)
     }
 
@@ -160,7 +234,7 @@ class BrowserToolRegistry(
         }
 
         return when (tool) {
-            "navigate_url" -> controller.navigate(args.optString("url", ""))
+            "navigate_url" -> controller.navigateAndWait(args.optString("url", ""))
             "go_back" -> controller.goBack()
             "go_forward" -> controller.goForward()
             "reload_page" -> controller.reload()
@@ -194,7 +268,8 @@ class BrowserToolRegistry(
                         const r = el.getBoundingClientRect();
                         if (r.width <= 0 && r.height <= 0) continue;
                         const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '').trim().slice(0, 60);
-                        list.push({ idx: list.length, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', id: el.id || '', label: label });
+                        const href = el.tagName.toLowerCase() === 'a' ? (el.getAttribute('href') || '').slice(0, 120) : '';
+                        list.push({ idx: list.length, tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', id: el.id || '', label: label, href: href });
                       }
                       return JSON.stringify({ ok: true, count: list.length, elements: list });
                     })();
@@ -267,6 +342,7 @@ class BrowserToolRegistry(
                       active.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true }));
                       if (k === 'Enter' && active && active.form) {
                         active.form.dispatchEvent(new Event('submit', { bubbles: true }));
+                        if (typeof active.form.submit === 'function') active.form.submit();
                       }
                       return JSON.stringify({ ok: true, key: k });
                     })();
