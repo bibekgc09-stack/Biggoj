@@ -5,7 +5,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -20,6 +19,17 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.MobileAds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 enum class WorkspaceTab {
     CHAT_ROOMS,
@@ -46,23 +56,32 @@ class MainActivity : AppCompatActivity() {
     private var adView: AdView? = null
     private var currentTab = WorkspaceTab.CHAT_ROOMS
     private var selectedRoomId = "room_core"
+    private var backendBaseUrl = "http://10.0.2.2:8000"
+    private var useLocalLlama = true
+
+    private val uiJob = Job()
+    private val uiScope = CoroutineScope(Dispatchers.Main + uiJob)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .build()
 
     private val rooms = listOf(
-        ChatRoom("room_core", "Core AI Studio", "General chat + Python runner context", "LIVE"),
-        ChatRoom("room_browser", "Browser Engine Lab", "Search -> DOM inspect -> live code synthesis", "ENGINE"),
-        ChatRoom("room_python", "Python Code Reader", "Reads & indexes Python repos/modules", "PY-READ")
+        ChatRoom("room_core", "Core AI Studio", "Web + Local Llama + Python reader", "LIVE"),
+        ChatRoom("room_browser", "Browser Engine Lab", "Search -> inspect -> code synthesis", "ENGINE"),
+        ChatRoom("room_python", "Python Code Reader", "Reads & indexes Python libs/files", "PY-READ")
     )
 
     private val roomMessages = mutableMapOf(
         "room_core" to mutableListOf(
-            UiMessage("Biggoj UI", "Native UI & UX shell ready. Switch rooms or launch Web Research / Browser Agent.", true),
-            UiMessage("MCP Bridge", "Connected mode: local/remote MCP tools, researcher pipeline, and Python code reader mapped.", true)
+            UiMessage("Biggoj Brain", "Ready. Set your Python Brain backend URL in MCP & UI if running on Termux/PC.", true),
+            UiMessage("Offline Capability", "Supports local Llama (via Ollama) + offline Python module/file inspection.", true)
         ),
         "room_browser" to mutableListOf(
-            UiMessage("Browser Agent", "Trigger web search -> browser engine opens target context -> extracts signals -> drafts code.", true)
+            UiMessage("Browser Agent", "Enter a goal to search web context, inspect sources, and draft code.", true)
         ),
         "room_python" to mutableListOf(
-            UiMessage("Python Code Reader", "Researcher gathers web facts; Python code reader inspects local/repo Python files & symbols.", true)
+            UiMessage("Python Code Reader", "Enter a Python module name (e.g. json, pathlib, fastapi) or .py path to inspect.", true)
         )
     )
 
@@ -143,7 +162,7 @@ class MainActivity : AppCompatActivity() {
             titleCol.addView(subtitle)
 
             val pill = TextView(this@MainActivity).apply {
-                text = "NATIVE UX"
+                text = "BRAIN UI"
                 textSize = 10f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(color(R.color.accent_cyan))
@@ -228,7 +247,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderChatRooms() {
-        contentContainer.addView(sectionHeader("Chat Rooms", "Multi-room native workspace with live agent & Python context"))
+        contentContainer.addView(sectionHeader("Chat Rooms", "Styled chat responses from Python Brain Engine & local Llama"))
 
         val roomStrip = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -335,17 +354,19 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val prompt = input.text.toString().trim()
                 if (prompt.isNotEmpty()) {
-                    val list = roomMessages.getOrPut(selectedRoomId) { mutableListOf() }
+                    val roomKey = selectedRoomId
+                    val list = roomMessages.getOrPut(roomKey) { mutableListOf() }
                     list.add(UiMessage("You", prompt, false))
-                    list.add(
-                        UiMessage(
-                            "Biggoj Router",
-                            "Queued \"$prompt\" across MCP tools, Web Researcher, and Python Code Reader.",
-                            true
-                        )
-                    )
+                    list.add(UiMessage("Biggoj Brain", "Thinking via $backendBaseUrl ...", true))
                     input.setText("")
                     renderChatRooms()
+
+                    val mode = when (roomKey) {
+                        "room_browser" -> "browser_agent"
+                        "room_python" -> "python_reader"
+                        else -> "auto"
+                    }
+                    sendBrainPrompt(roomKey, prompt, mode, if (mode == "python_reader") prompt else null)
                 }
             }
         }
@@ -354,11 +375,62 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(composer)
     }
 
+    private fun sendBrainPrompt(
+        roomId: String,
+        prompt: String,
+        mode: String,
+        pythonModule: String?
+    ) {
+        uiScope.launch {
+            val replyText = withContext(Dispatchers.IO) {
+                try {
+                    val payload = JSONObject().apply {
+                        put("prompt", prompt)
+                        put("mode", mode)
+                        put("room_id", roomId)
+                        put("use_local_llm", useLocalLlama)
+                        if (!pythonModule.isNullOrBlank()) {
+                            put("python_module", pythonModule)
+                        }
+                    }
+                    val reqBody = payload.toString().toRequestBody("application/json".toMediaType())
+                    val request = Request.Builder()
+                        .url("$backendBaseUrl/api/brain/run")
+                        .post(reqBody)
+                        .build()
+
+                    httpClient.newCall(request).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            "Backend HTTP ${resp.code}: $raw"
+                        } else {
+                            val json = JSONObject(raw)
+                            val modelFlag = if (json.optBoolean("used_local_llm")) "Local Llama" else "Engine Memory/Tools"
+                            "[$modelFlag]\n${json.optString("reply", raw)}"
+                        }
+                    }
+                } catch (e: Exception) {
+                    "Could not reach Python Brain backend at $backendBaseUrl (${e.message}). " +
+                        "Start backend/brain_engine.py (e.g. in Termux or PC) and update URL in MCP & UI tab."
+                }
+            }
+
+            val list = roomMessages.getOrPut(roomId) { mutableListOf() }
+            if (list.isNotEmpty() && list.last().body.startsWith("Thinking via ")) {
+                list.removeAt(list.lastIndex)
+            }
+            list.add(UiMessage("Biggoj Brain", replyText, true))
+            if (currentTab == WorkspaceTab.CHAT_ROOMS && selectedRoomId == roomId) {
+                renderChatRooms()
+            }
+        }
+    }
+
     private fun renderWebResearch() {
         contentContainer.addView(
             sectionHeader(
                 "Web Researcher & Python Code Reader",
-                "Researcher finds & verifies sources; Python code reader reads & indexes Python code directly"
+                "Researcher gathers web info; Python reader inspects Python modules & files offline"
             )
         )
 
@@ -372,14 +444,25 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10); bottomMargin = dp(10) }
+            ).apply { topMargin = dp(10); bottomMargin = dp(8) }
+        }
+        val pyTargetInput = EditText(this).apply {
+            hint = "Optional Python module or .py path (e.g. pathlib, inspect)"
+            setHintTextColor(color(R.color.text_secondary))
+            setTextColor(color(R.color.text_primary))
+            textSize = 13f
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_input_box)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
         }
         contentContainer.addView(queryInput)
+        contentContainer.addView(pyTargetInput)
 
         val resultBox = TextView(this).apply {
-            text = "• Researcher Role: Searches web sources, extracts facts, and avoids guessing from random snippets.\n" +
-                "• Python Reader Role: Scans Python modules/functions directly so code is read from Python files, not scraped blindly.\n" +
-                "• Pipeline Status: Ready to connect to Python backend / MCP search endpoints."
+            text = "Run research to fetch web knowledge and inspect Python modules via $backendBaseUrl/api/brain/run."
             textSize = 12.5f
             setTextColor(color(R.color.text_primary))
             background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_card_slate)
@@ -399,11 +482,13 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
             setOnClickListener {
-                val q = queryInput.text.toString().trim().ifEmpty { "Android + Python agent architecture" }
-                resultBox.text = "Query: $q\n\n" +
-                    "1. [Web Researcher] Aggregating authoritative web & docs sources for \"$q\".\n" +
-                    "2. [Python Code Reader] Reading local/repo .py modules, classes, and entrypoints.\n" +
-                    "3. [Synthesis] Separating external web facts from verified Python source code."
+                val q = queryInput.text.toString().trim().ifEmpty { "Large language model training" }
+                val pyMod = pyTargetInput.text.toString().trim().ifEmpty { null }
+                resultBox.text = "Running brain research for \"$q\"..."
+                uiScope.launch {
+                    val out = callBrainDirect(q, "research", pyMod)
+                    resultBox.text = out
+                }
             }
         }
 
@@ -415,7 +500,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(
             sectionHeader(
                 "AI Browser Engine Agent",
-                "Starts inside the browser engine on web search: navigates, reads DOM/page context, and drives coding"
+                "Starts on search goal -> collects web context -> synthesizes code/steps"
             )
         )
 
@@ -434,9 +519,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(goalInput)
 
         val engineConsole = TextView(this).apply {
-            text = "Browser Engine Stage 1: Web Search Trigger\n" +
-                "Browser Engine Stage 2: In-Engine Navigation & Page Inspection\n" +
-                "Browser Engine Stage 3: Code Generation & Python Reader Verification"
+            text = "Stage 1: Search Trigger -> Stage 2: Source Extraction -> Stage 3: Brain Synthesis"
             textSize = 12.5f
             setTextColor(color(R.color.accent_emerald))
             typeface = Typeface.MONOSPACE
@@ -457,11 +540,11 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
             setOnClickListener {
-                val goal = goalInput.text.toString().trim().ifEmpty { "Search docs & build native module" }
-                engineConsole.text = "[ENGINE ACTIVE] Goal: $goal\n" +
-                    "→ Step 1: Web search executed -> browser engine session opened\n" +
-                    "→ Step 2: Inspecting page sections & extracting technical specs\n" +
-                    "→ Step 3: Handing off code tasks to Python reader & generator"
+                val goal = goalInput.text.toString().trim().ifEmpty { "FastAPI architecture" }
+                engineConsole.text = "[AGENT RUNNING] $goal"
+                uiScope.launch {
+                    engineConsole.text = callBrainDirect(goal, "browser_agent", null)
+                }
             }
         }
 
@@ -472,14 +555,14 @@ class MainActivity : AppCompatActivity() {
     private fun renderMcpAndSettings() {
         contentContainer.addView(
             sectionHeader(
-                "MCP Connections & App Settings",
-                "Configure MCP server endpoints, Python reader path, UI density, and AdMob status"
+                "MCP Connections & Brain Settings",
+                "Point to Termux/PC backend URL and toggle local Llama usage"
             )
         )
 
         val mcpInput = EditText(this).apply {
             hint = getString(R.string.hint_mcp_endpoint)
-            setText("http://10.0.2.2:8000/mcp")
+            setText(backendBaseUrl)
             setHintTextColor(color(R.color.text_secondary))
             setTextColor(color(R.color.text_primary))
             textSize = 13f
@@ -493,10 +576,9 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(mcpInput)
 
         val statusNote = TextView(this).apply {
-            text = "Active UX Modules:\n" +
-                "• Theme: Obsidian Dark + Cyan/Emerald accents (No WebView)\n" +
-                "• Vector Icons: Brand, Chat Rooms, Web Research, Browser Agent, Settings\n" +
-                "• Monetization: AdMob Banner active (Test IDs configured)"
+            text = "Backend Base URL: $backendBaseUrl\n" +
+                "MCP Endpoint: $backendBaseUrl/mcp\n" +
+                "Local Llama Flag: $useLocalLlama"
             textSize = 12.5f
             setTextColor(color(R.color.text_primary))
             background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_card_slate)
@@ -516,14 +598,50 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
             setOnClickListener {
-                statusNote.text = "Saved MCP Endpoint: ${mcpInput.text.toString().trim()}\n" +
-                    "• Chat Rooms: 3 rooms initialized\n" +
-                    "• Web Researcher + Browser Agent + Python Reader: Wired in UI"
+                val cleaned = mcpInput.text.toString().trim()
+                    .removeSuffix("/mcp")
+                    .trimEnd('/')
+                if (cleaned.isNotEmpty()) {
+                    backendBaseUrl = cleaned
+                }
+                statusNote.text = "Saved Backend URL: $backendBaseUrl\n" +
+                    "MCP Endpoint: $backendBaseUrl/mcp\n" +
+                    "Health URL: $backendBaseUrl/health"
             }
         }
 
         contentContainer.addView(saveBtn)
         contentContainer.addView(statusNote)
+    }
+
+    private suspend fun callBrainDirect(
+        prompt: String,
+        mode: String,
+        pythonModule: String?
+    ): String = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("prompt", prompt)
+                put("mode", mode)
+                put("room_id", selectedRoomId)
+                put("use_local_llm", useLocalLlama)
+                if (!pythonModule.isNullOrBlank()) {
+                    put("python_module", pythonModule)
+                }
+            }
+            val body = payload.toString().toRequestBody("application/json".toMediaType())
+            val req = Request.Builder()
+                .url("$backendBaseUrl/api/brain/run")
+                .post(body)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) "HTTP ${resp.code}: $text"
+                else JSONObject(text).optString("reply", text)
+            }
+        } catch (e: Exception) {
+            "Backend unreachable at $backendBaseUrl (${e.message})"
+        }
     }
 
     private fun sectionHeader(title: String, desc: String): LinearLayout {
@@ -553,7 +671,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(color(R.color.bg_obsidian))
             setPadding(dp(8), dp(4), dp(8), dp(4))
 
-            // Google Test Banner Ad Unit ID — replace with your Ad Unit ID before production
             val banner = AdView(this@MainActivity).apply {
                 setAdSize(AdSize.BANNER)
                 adUnitId = "ca-app-pub-3940256099942544/6300978111"
@@ -579,6 +696,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        uiJob.cancel()
         adView?.destroy()
         adView = null
         super.onDestroy()
