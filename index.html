@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>Biggoj AI Agent</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#263650;--text:#edf3ff;--muted:#9aabc4;--accent:#6d8cff}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;padding:28px 16px;background:radial-gradient(ellipse at top,#1a2a49 0%,var(--bg) 58%);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
+    main{width:min(100%,680px)}
+    h1{font-size:clamp(28px,7vw,40px);margin:0 0 6px;letter-spacing:-1px}
+    .sub{color:var(--muted);margin:0 0 24px}
+    .panel{background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--line);border-radius:20px;padding:18px;box-shadow:0 20px 60px #0005}
+    label{display:block;font-weight:650;margin:0 0 10px}
+    textarea{display:block;width:100%;min-height:150px;resize:vertical;border:1px solid var(--line);border-radius:13px;padding:14px;background:#0b1424;color:var(--text);font:inherit;outline:none}
+    textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px #6d8cff25}
+    button{width:100%;margin-top:14px;border:0;border-radius:13px;padding:13px 18px;background:linear-gradient(120deg,#6687ff,#8b69ed);color:white;font:700 16px system-ui;cursor:pointer}
+    button:active{transform:translateY(1px)}
+    h2{font-size:15px;margin:22px 0 9px}
+    #log{min-height:86px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:13px;background:#09111e;padding:13px;color:#b9c8df;font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+    @media(min-width:600px){.panel{padding:24px}}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Biggoj <span aria-hidden="true">✦</span></h1>
+    <p class="sub">AI Agent Workspace</p>
+    <section class="panel" aria-label="Agent prompt">
+      <label for="prompt">अपना सवाल या काम लिखें</label>
+      <textarea id="prompt" placeholder="यहाँ अपना prompt लिखें..."></textarea>
+      <button id="run" type="button">Run</button>
+      <h2>लॉग</h2>
+      <div id="log" role="status" aria-live="polite">अभी कोई लॉग नहीं है।</div>
+    </section>
+  </main>
+  <script>
+    const promptBox = document.getElementById('prompt');
+    const runButton = document.getElementById('run');
+    const log = document.getElementById('log');
+    runButton.addEventListener('click', () => {
+      if (!promptBox.value.trim()) {
+        log.textContent = 'पहले सवाल लिखो।';
+        promptBox.focus();
+        return;
+      }
+      log.textContent = 'Prompt मिल गया।\nअभी यह शुरुआती UI डेमो है — Agent backend अगली स्टेप में जोड़ा जाएगा।';
+    });
+  </script>
+</body>
+</html>
