@@ -24,6 +24,12 @@ class VerifyRequest(BaseModel):
     url_after: Optional[str] = None
 
 
+def _extract_search_query(goal: str) -> str:
+    cleaned = re.sub(r"https?://\S+", "", goal).strip()
+    cleaned = re.sub(r"\b(open|search|find|go to|browse|check|look up|khole|dhundo)\b", "", cleaned, flags=re.I)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def quick_web_research(query: str, limit: int = 4) -> List[Dict[str, str]]:
     q = urllib.parse.quote_plus(query.strip())
     url = f"https://api.duckduckgo.com/?q={q}&format=json&no_html=1&skip_disambig=1"
@@ -68,13 +74,18 @@ def agent_plan(req: PlanRequest) -> Dict[str, Any]:
     goal = req.goal.strip()
     steps: List[Dict[str, Any]] = []
     url_match = re.search(r"https?://\S+", goal)
+    domain_match = re.search(r"\b([a-zA-Z0-9-]+\.(?:com|org|net|io|in|ai|dev|co)(?:/\S*)?)\b", goal)
 
     if url_match:
-        steps.append({"step": 1, "phase": "Plan", "tool": "navigate_url", "args": {"url": url_match.group(0)}})
-    elif req.current_url:
-        steps.append({"step": 1, "phase": "Plan", "tool": "extract_page_summary", "args": {"max_chars": 1500}})
+        target_url = url_match.group(0)
+        steps.append({"step": 1, "phase": "Plan", "tool": "navigate_url", "args": {"url": target_url}})
+    elif domain_match:
+        target_url = f"https://{domain_match.group(1)}"
+        steps.append({"step": 1, "phase": "Plan", "tool": "navigate_url", "args": {"url": target_url}})
     else:
-        steps.append({"step": 1, "phase": "Plan", "tool": "navigate_url", "args": {"url": goal}})
+        search_q = _extract_search_query(goal) or goal
+        search_url = f"https://lite.duckduckgo.com/lite/?q={urllib.parse.quote_plus(search_q)}"
+        steps.append({"step": 1, "phase": "Plan", "tool": "navigate_url", "args": {"url": search_url}})
 
     steps.append({"step": len(steps) + 1, "phase": "Execute", "tool": "get_interactive_elements", "args": {"limit": 20}})
     steps.append({"step": len(steps) + 1, "phase": "Observe", "tool": "extract_page_summary", "args": {"max_chars": 1800}})
