@@ -1,3 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Biggoj</string>
+    <string name="tab_chat">Chat Rooms</string>
+    <string name="tab_research">Web Research</string>
+    <string name="tab_browser_agent">Browser Agent</string>
+    <string name="tab_mcp_settings">MCP &amp; Settings</string>
+    <string name="hint_chat_input">Ask Biggoj, run web search, or trigger browser agent...</string>
+    <string name="hint_search_query">Search web &amp; Python codebases...</string>
+    <string name="hint_agent_goal">Browser engine goal (search -> inspect -> code)...</string>
+    <string name="hint_mcp_endpoint">MCP / Python Backend URL (e.g. http://10.0.2.2:8000/mcp)</string>
+    <string name="action_send">Send</string>
+    <string name="action_run_agent">Run Agent</string>
+    <string name="action_save">Save</string>
 </resources>
