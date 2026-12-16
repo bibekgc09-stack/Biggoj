@@ -12,3 +12,13 @@ async def github_research(prompt: str) -> list[dict]:
         if response.status_code==403: return []
         response.raise_for_status(); payload=response.json()
     return [{"title":x.get("full_name","Unknown"),"url":x.get("html_url",""),"description":(x.get("description") or "")[:220],"stars":x.get("stargazers_count",0),"license":(x.get("license") or {}).get("spdx_id")} for x in payload.get("items",[])[:5]]
+
+async def web_search(prompt: str, limit: int = 5) -> list[dict]:
+    headers = {"User-Agent": "Biggoj-Agent/0.1"}
+    async with httpx.AsyncClient(timeout=8, headers=headers, follow_redirects=True) as client:
+        response = await client.get("https://lite.duckduckgo.com/lite/", params={"q": keywords(prompt)})
+        if response.status_code != 200:
+            return []
+        html = response.text
+    links = re.findall(r"href=\"([^\"]+)\"[^>]*class='result-link'[^>]*>([^<]+)</a>", html)
+    return [{"title": title.strip(), "url": url} for url, title in links[:limit]]
