@@ -95,7 +95,7 @@ class AgentOrchestrator:
         }}
 
     def _greeting_reply(self, prompt: str) -> str | None:
-        text = re.sub(r"[.!?,\\s]+", " ", prompt.casefold()).strip()
+        text = re.sub(r"[.!?,\s]+", " ", prompt.casefold()).strip()
         greetings = {
             "hi": "हेलो! 😊 कैसे हो? बताओ, आज क्या करना है?",
             "hii": "हेलो! 😊 बोलो, मैं सुन रहा हूँ।",
@@ -115,14 +115,14 @@ class AgentOrchestrator:
         return greetings.get(text)
 
     def _extract_urls(self, prompt: str) -> list[str]:
-        found = re.findall(r"https?://[^\\s<>\"']+", prompt)
+        found = re.findall(r"https?://[^\s<>\"']+", prompt)
         return list(dict.fromkeys(url.rstrip(".,);]") for url in found))
 
     def _needs_research(self, prompt: str) -> bool:
         # Browse only when the user asks for fresh/current information or explicitly requests research.
         return bool(re.search(
-            r"\\b(search|google|browse|web|internet|look up|find sources|research|latest|today|current|"
-            r"news|price|weather|stock|exchange rate|live|recent|update)\\b|"
+            r"\b(search|google|browse|web|internet|look up|find sources|research|latest|today|current|"
+            r"news|price|weather|stock|exchange rate|live|recent|update)\b|"
             r"सर्च|खोजो|ढूँढो|इंटरनेट पर|वेब पर|ताज़ा|आज की खबर|लेटेस्ट|अभी का भाव|मौसम बताओ|"
             r"रिसर्च करो|स्रोत ढूँढो|कीमत पता करो", prompt, re.I))
 
