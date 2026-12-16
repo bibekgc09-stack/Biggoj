@@ -9,13 +9,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.llm import public_model_status
 from backend.orchestrator import AgentOrchestrator
 from backend.patch_manager import apply_draft, create_draft
-from backend.storage import init_db, recent_runs, save_run\nfrom backend.mcp_client import mcp_manager, MCPError
+from backend.storage import init_db, recent_runs, save_run
+from backend.mcp_client import mcp_manager, MCPError
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Chat API", version="0.3.0")
+app = FastAPI(title="Biggoj Chat API", version="0.4.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 agent = AgentOrchestrator()
 
@@ -39,22 +39,31 @@ async def startup():
     init_db()
 
 
-@app.on_event("shutdown")\nasync def shutdown():\n    await mcp_manager.close()\n\n\n@app.get("/")
+@app.on_event("shutdown")
+async def shutdown():
+    await mcp_manager.close()
+
+
+@app.get("/")
 async def home():
     return FileResponse(ROOT / "index.html")
 
 
 @app.get("/api/health")
 async def health():
-    return {
-        "ok": True,
-        "service": "biggoj",
-        "mode": "chat-with-optional-local-llm-and-web-search",
-        "model": public_model_status(),
-    }
+    return {"ok": True, "service": "biggoj", "mode": "lightweight-web-research-no-llm",
+            "model": {"provider": "none", "configured": False, "setup": "No local model required."}}
 
 
-@app.get("/api/mcp/status")\nasync def mcp_status():\n    try:\n        return {"servers": await mcp_manager.discover()}\n    except (MCPError, OSError, ValueError) as exc:\n        return {"servers": [], "error": str(exc)}\n\n\n@app.get("/api/chat/history")
+@app.get("/api/mcp/status")
+async def mcp_status():
+    try:
+        return {"servers": await mcp_manager.discover()}
+    except (MCPError, OSError, ValueError) as exc:
+        return {"servers": [], "error": str(exc)}
+
+
+@app.get("/api/chat/history")
 async def chat_history():
     return {"messages": recent_runs(40)}
 
@@ -67,20 +76,17 @@ async def run_stream(request: RunRequest):
             async for event in agent.run(request.prompt):
                 if event["type"] == "result":
                     final = event["data"]
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\\n\\n"
             if final:
                 save_run(request.prompt, final)
         except Exception:
             yield "data: " + json.dumps(
                 {"type": "error", "message": "इस request को पूरा नहीं कर पाए। दोबारा कोशिश करें।"},
                 ensure_ascii=False,
-            ) + "\n\n"
+            ) + "\\n\\n"
 
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/patch/draft")
