@@ -15,7 +15,7 @@ from backend.storage import init_db, recent_runs, save_run
 from backend.mcp_client import mcp_manager, MCPError
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Chat API", version="0.4.0")
+app = FastAPI(title="Biggoj Chat API", version="0.4.1")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 agent = AgentOrchestrator()
 
@@ -76,14 +76,14 @@ async def run_stream(request: RunRequest):
             async for event in agent.run(request.prompt):
                 if event["type"] == "result":
                     final = event["data"]
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\\n\\n"
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
             if final:
                 save_run(request.prompt, final)
         except Exception:
             yield "data: " + json.dumps(
                 {"type": "error", "message": "इस request को पूरा नहीं कर पाए। दोबारा कोशिश करें।"},
                 ensure_ascii=False,
-            ) + "\\n\\n"
+            ) + "\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
