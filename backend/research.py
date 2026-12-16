@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, quote_plus, urlparse
+from urllib.parse import parse_qs, urlparse
 import re
 
 import httpx
@@ -16,29 +16,29 @@ class _DuckDuckGoParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        classes = attrs.get("class", "")
+        classes = attrs.get("class", "").split()
         if tag == "a" and "result__a" in classes:
-            self._current = {"title": "", "url": attrs.get("href", "")}
+            if self._current and self._current.get("title"):
+                self.items.append(self._current)
+            self._current = {"title": "", "url": attrs.get("href", ""), "snippet": ""}
             self._capture = "title"
-        elif tag in ("a", "div", "td") and "result__snippet" in classes:
-            if self._current is not None:
-                self._capture = "snippet"
+        elif self._current and "result__snippet" in classes:
+            self._capture = "snippet"
 
     def handle_data(self, data):
         if self._current is not None and self._capture:
-            self._current[self._capture] = (
-                self._current.get(self._capture, "") + data
-            )
+            self._current[self._capture] += data
 
     def handle_endtag(self, tag):
-        if tag == "a" and self._current and self._capture == "title":
+        if tag == "a" and self._capture == "title":
             self._capture = ""
-        elif tag in ("a", "div", "td") and self._current and self._capture == "snippet":
+        elif self._capture == "snippet" and tag in {"a", "div", "td"}:
             self._capture = ""
 
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-        self.handle_endtag(tag)
+    def close(self):
+        super().close()
+        if self._current and self._current.get("title"):
+            self.items.append(self._current)
 
 
 def _clean_url(raw: str) -> str:
@@ -59,25 +59,23 @@ async def web_search(query: str, limit: int = 5) -> list[dict]:
         "User-Agent": "Mozilla/5.0 (compatible; BiggojResearch/1.0)",
         "Accept": "text/html",
     }
-    async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as client:
-        response = await client.get(
-            "https://html.duckduckgo.com/html/",
-            params={"q": query},
-        )
+    async with httpx.AsyncClient(timeout=12, follow_redirects=True, headers=headers) as client:
+        response = await client.get("https://html.duckduckgo.com/html/", params={"q": query})
         response.raise_for_status()
     parser = _DuckDuckGoParser()
     parser.feed(response.text)
+    parser.close()
     results = []
+    seen = set()
     for item in parser.items:
         url = _clean_url(item.get("url", ""))
         title = re.sub(r"\s+", " ", item.get("title", "")).strip()
         snippet = re.sub(r"\s+", " ", item.get("snippet", "")).strip()
-        if title and url.startswith(("https://", "http://")):
+        if title and url.startswith("https://") and url not in seen:
+            seen.add(url)
             results.append({
-                "title": title[:180],
-                "url": url,
-                "description": snippet[:400],
-                "source": urlparse(url).netloc,
+                "title": title[:180], "url": url,
+                "description": snippet[:400], "source": urlparse(url).netloc,
             })
         if len(results) >= max(1, min(limit, 8)):
             break
