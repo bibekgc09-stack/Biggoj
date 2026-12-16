@@ -98,8 +98,8 @@ class AgentOrchestrator:
         explicit = (r"\b(search|google|browse|web|internet|look up|find sources|research|latest|today|current|"
                     r"news|price|weather|stock|exchange rate|live|recent|update)\b|"
                     r"सर्च|खोजो|ढूँढो|इंटरनेट|वेब पर|ताज़ा|आज की खबर|लेटेस्ट|अभी का भाव|मौसम|रिसर्च|स्रोत|कीमत")
-        question = (r"\b(what is|who is|when did|where is|how does|how to|why is)\b|"
-                    r"क्या है|कौन है|कब हुआ|कहाँ है|कैसे काम|कैसे करें|क्यों होता")
+        question = (r"\b(what is|who is|when did|where is|how does|how to|why is|tell me|explain)\b|"
+                    r"क्या है|कौन|कब|कहाँ|कितना|कितने|किसने|कैसे|बताओ|जानकारी|समझाओ")
         return bool(re.search(explicit, prompt, re.I) or re.search(question, prompt, re.I))
 
     def _make_answer(self, prompt: str, results: list[dict]) -> str:
