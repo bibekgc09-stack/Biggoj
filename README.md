@@ -41,6 +41,16 @@ A 4 GB Android phone may not have enough memory for both a local model and a ful
 ## How it works
 Chat UI -> FastAPI -> Python orchestrator -> free web search -> page reader (Playwright or HTTP fallback) -> optional Ollama model -> answer + source links -> SQLite history.
 
+## MCP connections (local stdio)
+Biggoj includes a Python MCP stdio client. It can launch configured MCP server commands locally, negotiate the MCP session, discover tools, and call a discovered tool through the internal Python manager.
+
+1. Copy the template `mcp_servers.json` and add server entries under `mcpServers`.
+2. Each entry uses a local command array, for example `{"command":["python","/absolute/path/to/server.py"],"env":{}}`.
+3. Keep credentials in Termux environment variables, not in the JSON file.
+4. Check `GET /api/mcp/status` to see connected servers and discovered tools.
+
+**Important:** MCP is a protocol, not a bundle of tools. A server process must exist and its own runtime/dependencies must be installed. The MCP client code uses Python standard-library subprocess/JSON and adds no MCP SDK dependency. The current chat agent does not yet autonomously choose and invoke arbitrary MCP tools; discovery and the Python call interface are in place. Tool execution needs explicit permission rules before enabling autonomous actions. Remote Streamable HTTP MCP transports are not included in this first implementation.
+
 ## API
 - `GET /api/health` — backend and model configuration status.
 - `GET /api/chat/history` — recent saved messages.
