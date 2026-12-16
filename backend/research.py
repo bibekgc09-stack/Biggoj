@@ -14,16 +14,22 @@ class _ResultParser(HTMLParser):
         self.items: list[dict] = []
         self.current: dict | None = None
         self.capture = ""
+        self.in_bing_result = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         classes = a.get("class", "").split()
-        if tag == "a" and ("result__a" in classes or "result-link" in classes):
+        if tag == "li" and "b_algo" in classes:
+            self.in_bing_result = True
+        if tag == "a" and ("result__a" in classes or "result-link" in classes or
+                           (self.in_bing_result and self.capture == "")):
             if self.current and self.current.get("title"):
                 self.items.append(self.current)
             self.current = {"title": "", "url": a.get("href", ""), "snippet": ""}
             self.capture = "title"
         elif self.current and ({"result__snippet", "result-snippet"} & set(classes)):
+            self.capture = "snippet"
+        elif self.current and self.in_bing_result and tag == "p":
             self.capture = "snippet"
 
     def handle_data(self, data):
@@ -33,7 +39,10 @@ class _ResultParser(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "a" and self.capture == "title":
             self.capture = ""
-        elif self.capture == "snippet" and tag in {"a", "div", "td"}:
+        elif self.capture == "snippet" and tag in {"a", "p", "div", "td"}:
+            self.capture = ""
+        elif tag == "li" and self.in_bing_result:
+            self.in_bing_result = False
             self.capture = ""
 
     def close(self):
@@ -61,8 +70,8 @@ async def _html_engine(client: httpx.AsyncClient, engine: str, query: str) -> li
     found = []
     for item in parser.items:
         url = _clean_url(item.get("url", ""))
-        title = re.sub(r"\\s+", " ", item.get("title", "")).strip()
-        snippet = re.sub(r"\\s+", " ", item.get("snippet", "")).strip()
+        title = re.sub(r"\s+", " ", item.get("title", "")).strip()
+        snippet = re.sub(r"\s+", " ", item.get("snippet", "")).strip()
         host = urlparse(url).netloc.lower()
         if title and url.startswith("https://") and host and not any(x in host for x in ("duckduckgo.com", "bing.com")):
             found.append({"title": title[:180], "url": url,
@@ -84,17 +93,17 @@ async def _wikipedia(client: httpx.AsyncClient, query: str) -> list[dict]:
 
 async def web_search(query: str, limit: int = 5) -> list[dict]:
     """Keyless multi-engine search; upstream engines may rate-limit requests."""
-    query = re.sub(r"\\s+", " ", query).strip()[:300]
+    query = re.sub(r"\s+", " ", query).strip()[:300]
     if not query:
         return []
     headers = {"User-Agent": "Mozilla/5.0 (compatible; BiggojResearch/1.0)", "Accept": "text/html"}
     async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as client:
-        tasks = [
+        outcomes = await asyncio.gather(
             _html_engine(client, "DuckDuckGo", query),
             _html_engine(client, "Bing", query),
             _wikipedia(client, query),
-        ]
-        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+            return_exceptions=True,
+        )
     results: list[dict] = []
     seen: set[str] = set()
     for outcome in outcomes:
