@@ -32,7 +32,7 @@ class BslBrowserController(private val webView: WebView) {
             databaseEnabled = false
             loadsImagesAutomatically = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_POLICY
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
             mediaPlaybackRequiresUserGesture = true
         }
