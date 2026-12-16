@@ -22,3 +22,19 @@ async def web_search(prompt: str, limit: int = 5) -> list[dict]:
         html = response.text
     links = re.findall(r"href=\"([^\"]+)\"[^>]*class='result-link'[^>]*>([^<]+)</a>", html)
     return [{"title": title.strip(), "url": url} for url, title in links[:limit]]
+
+def auto_questions(prompt: str) -> list[str]:
+    base = keywords(prompt)
+    return [base, f"{base} guide", f"{base} example"]
+
+async def auto_web_research(prompt: str, limit: int = 5) -> list[dict]:
+    seen: set[str] = set()
+    results: list[dict] = []
+    for question in auto_questions(prompt):
+        for item in await web_search(question, limit=3):
+            if item["url"] not in seen:
+                seen.add(item["url"])
+                results.append(item)
+        if len(results) >= limit:
+            break
+    return results[:limit]
