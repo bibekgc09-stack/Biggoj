@@ -51,7 +51,9 @@ function renderAnswer(target, data) {
   target.textContent = data.answer || "कोई जवाब नहीं मिला।";
   const mode = document.createElement("small");
   mode.className = "answer-mode";
-  mode.textContent = data.mode === "ollama" ? "स्थानीय AI मॉडल से जवाब" : "सीमित मोड · स्थानीय AI उपलब्ध नहीं";
+  mode.textContent = data.mode === "instant-chat" ? "तुरंत जवाब · बिना सर्च" :
+    data.mode === "web-extractive" ? "वेब स्रोतों से तैयार जवाब · बिना भारी AI मॉडल" :
+    "वेब परिणाम उपलब्ध नहीं";
   target.appendChild(document.createElement("br"));
   target.appendChild(mode);
   addSources(target.parentElement, data.research);
@@ -64,9 +66,8 @@ async function health() {
   try {
     const response = await fetch("/api/health");
     if (!response.ok) throw new Error();
-    const data = await response.json();
     $("connection").textContent = "Python backend online";
-    $("modelStatus").textContent = data.model?.model || "AI configured";
+    $("modelStatus").textContent = "वेब रिसर्च · बिना AI मॉडल";
   } catch {
     $("connection").textContent = "Backend से कनेक्शन नहीं";
     $("modelStatus").textContent = "Server offline";
@@ -85,7 +86,7 @@ async function loadHistory() {
       button.title = item.prompt;
       button.addEventListener("click", () => {
         if (welcome?.isConnected) welcome.remove();
-        const user = makeMessage("user", item.prompt);
+        makeMessage("user", item.prompt);
         const assistant = makeMessage("assistant");
         assistant.content.textContent = item.answer || "";
         addSources(assistant.body, item.research || []);
@@ -112,14 +113,11 @@ async function sendMessage(text) {
   addStep("सवाल भेजा गया", "Biggoj काम कर रहा है");
   try {
     const response = await fetch("/api/run/stream", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({prompt}),
-      signal: controller.signal
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({prompt}), signal: controller.signal
     });
     if (!response.ok) throw new Error("Server request failed");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
     while (true) {
       const {value, done} = await reader.read();
