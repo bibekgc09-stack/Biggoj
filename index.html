@@ -1,11 +1,51 @@
 <!doctype html>
-<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1020"><title>Biggoj — AI Workbench</title><link rel="stylesheet" href="/assets/style.css"></head>
-<body><div class="shell"><aside class="rail"><div class="brand-mark">B<span>✦</span></div><div class="rail-label">BIGGOJ</div><div class="rail-spacer"></div><div class="rail-dot active">⌂</div><div class="rail-dot">⌘</div><div class="rail-dot">⚙</div></aside>
-<main class="main"><header class="topbar"><div><div class="eyebrow">PERSONAL AI WORKBENCH</div><h1>Biggoj <span>Agent</span></h1></div><div class="top-actions"><span class="status-pill"><i></i><b id="connection">Checking server</b></span><button id="themeBtn" class="icon-btn" aria-label="Toggle theme">☼</button></div></header>
-<section class="welcome"><div><div class="eyebrow">YOUR BUILD & RESEARCH PARTNER</div><h2>सोचो। खोजो। बनाओ।</h2><p>अपना task लिखो — Biggoj उसे छोटे, जाँचने योग्य steps में बदलेगा।</p></div><div class="orb" aria-hidden="true">✦</div></section>
-<section class="workspace"><div class="panel prompt-panel"><div class="panel-head"><div><div class="eyebrow">NEW TASK</div><h3>Agent को क्या करना है?</h3></div><span class="tag">LOCAL WORKSPACE</span></div>
-<textarea id="prompt" maxlength="8000" placeholder="उदाहरण: FastAPI में user authentication का सुरक्षित starter बनाओ और जरूरी open-source references खोजो..."></textarea><div class="prompt-foot"><span id="charCount">0 / 8000</span><div class="actions"><button id="stopBtn" class="btn btn-quiet" disabled>Stop</button><button id="runBtn" class="btn btn-primary"><span>▶</span> Run Agent</button></div></div>
-<div class="quick-prompts"><button data-prompt="मेरे task को छोटे implementation steps में बाँटो और risks बताओ।">Plan task</button><button data-prompt="FastAPI के लिए एक छोटा, सुरक्षित starter architecture सुझाओ।">Research FastAPI</button><button data-prompt="Python project की quality और testing checklist बनाओ।">Code checklist</button></div></div>
-<div class="grid-two"><section class="panel"><div class="panel-head"><div><div class="eyebrow">EXECUTION TRACE</div><h3>Live activity</h3></div><span id="runState" class="tag">IDLE</span></div><div id="steps" class="steps"><div class="empty-state"><span>◷</span><p>आपका अगला task यहाँ दिखाई देगा।</p></div></div></section>
-<section class="panel"><div class="panel-head"><div><div class="eyebrow">AGENT OUTPUT</div><h3>Result & notes</h3></div><span class="tag">DRAFT</span></div><div id="result" class="result"><div class="empty-state"><span>✧</span><p>Final plan, research notes और suggested changes यहाँ दिखेंगे।</p></div></div></section></div></section>
-<footer><span>Biggoj · Open-source friendly</span><span>Local-first prototype · No paid API required</span></footer></main></div><script src="/assets/app.js" defer></script></body></html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>Biggoj — AI Chat</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="chat-app">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-icon">B✦</div><div><b>Biggoj</b><small>AI Assistant</small></div></div>
+    <button id="newChat" class="new-chat">＋ नई चैट</button>
+    <div class="side-label">हाल की बातचीत</div>
+    <div id="history" class="history"><p class="history-empty">आपकी चैट यहाँ सेव होगी।</p></div>
+    <div class="sidebar-bottom"><span class="online-dot"></span><span id="connection">Python server जाँच रहा है…</span></div>
+  </aside>
+
+  <main class="chat-main">
+    <header class="chat-header">
+      <div><div class="eyebrow">PERSONAL AI · WEB RESEARCH</div><h1>Biggoj <span>Chat</span></h1></div>
+      <div class="model-chip"><i></i><span id="modelStatus">AI status जाँच रहा है</span></div>
+    </header>
+
+    <section id="chatMessages" class="messages" aria-live="polite">
+      <div id="welcome" class="welcome-chat">
+        <div class="welcome-symbol">✦</div>
+        <h2>नमस्ते! मैं Biggoj हूँ।</h2>
+        <p>सीधा सवाल पूछो। जरूरत हुई तो वेब पर खोजूँगा, स्रोत दिखाऊँगा और जवाब दूँगा।</p>
+        <div class="suggestions">
+          <button data-prompt="Python से कौन-कौन से काम किए जा सकते हैं? उदाहरण सहित समझाओ।">Python क्या कर सकता है?</button>
+          <button data-prompt="एक हल्का AI coding assistant बनाने का सही तरीका बताओ।">AI coding assistant</button>
+          <button data-prompt="आज की तकनीक की कोई महत्वपूर्ण खबर खोजकर स्रोत सहित बताओ।">आज की टेक खबरें खोजो</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="composer-wrap">
+      <div id="activity" class="activity" aria-live="polite">तैयार हूँ — अपना सवाल लिखो।</div>
+      <form id="chatForm" class="composer">
+        <textarea id="prompt" rows="1" maxlength="8000" placeholder="Biggoj से कुछ भी पूछो…" aria-label="अपना सवाल लिखें"></textarea>
+        <div class="composer-bottom"><span>Enter भेजेगा · Shift + Enter नई लाइन</span><div><button type="button" id="stopBtn" class="stop-btn" disabled>रोकें</button><button type="submit" id="sendBtn" class="send-btn" aria-label="संदेश भेजें">↑</button></div></div>
+      </form>
+      <p class="disclaimer">जवाब उपलब्ध मॉडल और मिले स्रोतों पर निर्भर हैं। जरूरी जानकारी को मूल स्रोत से जाँचें।</p>
+    </div>
+  </main>
+</div>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>
