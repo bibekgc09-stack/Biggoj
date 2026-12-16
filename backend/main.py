@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field
 from backend.llm import public_model_status
 from backend.orchestrator import AgentOrchestrator
 from backend.patch_manager import apply_draft, create_draft
-from backend.storage import init_db, save_run
+from backend.storage import init_db, recent_runs, save_run
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Agent API", version="0.2.0")
+app = FastAPI(title="Biggoj Chat API", version="0.3.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 agent = AgentOrchestrator()
 
@@ -49,9 +49,14 @@ async def health():
     return {
         "ok": True,
         "service": "biggoj",
-        "mode": "ollama-optional-with-rule-based-fallback",
+        "mode": "chat-with-optional-local-llm-and-web-search",
         "model": public_model_status(),
     }
+
+
+@app.get("/api/chat/history")
+async def chat_history():
+    return {"messages": recent_runs(40)}
 
 
 @app.post("/api/run/stream")
@@ -65,9 +70,10 @@ async def run_stream(request: RunRequest):
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
             if final:
                 save_run(request.prompt, final)
-        except Exception as exc:
+        except Exception:
             yield "data: " + json.dumps(
-                {"type": "error", "message": str(exc)}, ensure_ascii=False
+                {"type": "error", "message": "इस request को पूरा नहीं कर पाए। दोबारा कोशिश करें।"},
+                ensure_ascii=False,
             ) + "\n\n"
 
     return StreamingResponse(
