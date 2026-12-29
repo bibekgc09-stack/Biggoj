@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.agent_runtime import AgentRuntime, AgentTool
-from backend.llm_provider import AnthropicProvider, ProviderError
+from backend.llm_provider import ProviderError, provider_from_env
 from backend.mcp_registry import MCPConfigError, MCPToolBridge
 from backend.orchestrator import AgentOrchestrator
 from backend.storage import init_db, save_run
@@ -53,7 +53,9 @@ async def health():
     configured_mcp = bool(os.getenv("BIGGOJ_MCP_SERVERS_JSON", "").strip())
     return {
         "ok": True, "service": "biggoj",
-        "mode": "provider-agent" if os.getenv("ANTHROPIC_API_KEY") else "provider-key-required",
+         "mode": "provider-agent" if ((os.getenv("BIGGOJ_PROVIDER", "anthropic").lower() == "ollama" and os.getenv("OLLAMA_BASE_URL")) or os.getenv("ANTHROPIC_API_KEY")) else "provider-key-required",
+        "provider": os.getenv("BIGGOJ_PROVIDER", "anthropic").lower(),
+        "model": os.getenv("OLLAMA_MODEL", "opus-agent") if os.getenv("BIGGOJ_PROVIDER", "anthropic").lower() == "ollama" else os.getenv("BIGGOJ_MODEL", "auto"),
         "mcp_configured": configured_mcp,
         "workspace_root": "workspace/projects",
         "self_planning": True,
@@ -80,7 +82,7 @@ async def run_stream(request: RunRequest):
 @app.post("/api/agent/run/stream")
 async def agent_run_stream(request: RunRequest):
     try:
-        provider = AnthropicProvider()
+        provider = provider_from_env()
     except ProviderError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
