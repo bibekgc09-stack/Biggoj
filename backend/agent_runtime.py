@@ -42,7 +42,6 @@ class AgentRuntime:
         )
         yield {"type": "step", "title": "Planning", "detail": f"Selected model: {model}. Building an execution plan."}
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt.strip()}]
-        # A dedicated no-tools planning pass ensures the plan is visible before execution.
         plan_response = await self.provider.create_message(
             model=model, messages=messages,
             system=system + " Return the plan as short plain text, not as tool calls.",
@@ -87,9 +86,11 @@ class AgentRuntime:
                     except Exception as exc:
                         result = {"error": f"{type(exc).__name__}: {exc}"}
                     if isinstance(result, dict) and result.get("patch_draft"):
-                        draft = result["patch_draft"]
-                        yield {"type": "patch_draft", "draft": draft,
-                               "message": "Code draft created. It is not applied until you approve it."}
+                        yield {"type": "patch_draft", "draft": result["patch_draft"],
+                               "message": "Draft only. The file has not changed until you approve it."}
+                    if isinstance(result, dict) and result.get("tunnel_approval_required"):
+                        yield {"type": "tunnel_request", "port": result.get("port", 8000),
+                               "message": result.get("message", "User approval is required to expose a public preview.")}
                     yield {"type": "tool_result", "tool": name,
                            "summary": json.dumps(result, ensure_ascii=False)[:4000]}
                 tool_results.append({"type": "tool_result", "tool_use_id": call.get("id", ""),
