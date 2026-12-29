@@ -20,6 +20,11 @@ Biggoj is a small Python/FastAPI chat app designed to run without a local LLM, O
 
 Open http://127.0.0.1:8000 in the phone browser. Keep Termux running.
 
+## Android APK
+The `app/` directory contains a lightweight native Android WebView shell. It does not bundle the Python server: on first launch, enter the URL of a running Biggoj backend. For a backend running in Termux on the same phone, use `http://127.0.0.1:8000`. For a deployed backend, use its HTTPS URL.
+
+GitHub Actions workflow: `.github/workflows/build-apk.yml`. It builds an installable debug APK and uploads it as the `Biggoj-debug-apk` artifact for 14 days. Open the repository's Actions tab, select the successful **Build Biggoj APK** run, and download the artifact. A release APK is not signed yet; do not distribute an unsigned release build.
+
 ## How answers work
 This version is deliberately lightweight and is not an LLM. It ranks sentences from fetched web pages and search snippets by overlap with the user's question. It can provide source-grounded excerpts and a compact summary, but it cannot reason or paraphrase like ChatGPT. Search providers and websites can rate-limit, block, or change their HTML. If no sources can be fetched, it reports that honestly.
 
