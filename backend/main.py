@@ -15,11 +15,14 @@ from backend.orchestrator import AgentOrchestrator
 from backend.storage import init_db, save_run
 from backend.patch_manager import create_draft, apply_draft
 from backend.tools import web_search, github_search
-from backend.workspace_tools import workspace_list, workspace_read, workspace_search, workspace_create_draft, workspace_run_checks
+from backend.workspace_tools import (
+    workspace_import_github, workspace_git_status, workspace_list, workspace_read,
+    workspace_search, workspace_create_draft, workspace_run_checks,
+)
 from backend.tunnel_manager import quick_tunnel
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Agent API", version="0.5.0")
+app = FastAPI(title="Biggoj Agent API", version="0.6.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 legacy_agent = AgentOrchestrator()
 
@@ -55,6 +58,7 @@ async def health():
         "workspace_root": "workspace/projects",
         "self_planning": True,
         "public_tunnel_enabled": os.getenv("BIGGOJ_ENABLE_PUBLIC_TUNNEL", "").lower() in {"1", "true", "yes"},
+        "repository_import": "public-github-only",
     }
 
 @app.post("/api/run/stream")
@@ -93,6 +97,14 @@ async def agent_run_stream(request: RunRequest):
                         "type": "object", "properties": {"query": {"type": "string"}},
                         "required": ["query"], "additionalProperties": False
                     }, github_search),
+                    AgentTool("workspace_import_github", "Import a public GitHub repository into an isolated project workspace before inspecting or coding it. Never overwrite an existing workspace project.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "repository": {"type": "string"}, "branch": {"type": "string"}},
+                        "required": ["project", "repository"], "additionalProperties": False
+                    }, workspace_import_github),
+                    AgentTool("workspace_git_status", "Inspect Git branch and changed-file status for an imported project.", {
+                        "type": "object", "properties": {"project": {"type": "string"}},
+                        "required": ["project"], "additionalProperties": False
+                    }, workspace_git_status),
                     AgentTool("workspace_list", "List files and folders in a named project workspace.", {
                         "type": "object", "properties": {"project": {"type": "string"}, "path": {"type": "string"}},
                         "required": ["project"], "additionalProperties": False

@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from backend.patch_manager import create_draft
 
@@ -25,6 +27,72 @@ def _project_path(project: str, relative: str = "") -> Path:
     if target != base and base not in target.parents:
         raise ValueError("Path escapes the selected project.")
     return target
+
+
+async def workspace_import_github(args: dict[str, Any]) -> dict[str, Any]:
+    """Clone a public GitHub repository into an isolated project workspace."""
+    project = str(args.get("project", "")).strip()
+    repository = str(args.get("repository", "")).strip()
+    branch = str(args.get("branch", "")).strip()
+    try:
+        target = _project_path(project)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    parsed = urlparse(repository)
+    if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return {"error": "Only public https://github.com/owner/repository URLs are allowed."}
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+    if len(parts) != 2 or not all(re.fullmatch(r"[A-Za-z0-9_.-]+", p) for p in parts):
+        return {"error": "Repository URL must be https://github.com/owner/repository."}
+    if parts[1].endswith(".git"):
+        parts[1] = parts[1][:-4]
+    clean_url = f"https://github.com/{parts[0]}/{parts[1]}.git"
+    if branch and not re.fullmatch(r"[A-Za-z0-9_./-]{1,120}", branch):
+        return {"error": "Invalid branch name."}
+    if target.exists():
+        return {"error": "Project folder already exists; refusing to overwrite it."}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    command = ["git", "clone", "--depth", "1"]
+    if branch:
+        command.extend(["--branch", branch])
+    command.extend([clean_url, str(target)])
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        )
+        try:
+            output, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            shutil.rmtree(target, ignore_errors=True)
+            return {"error": "GitHub clone timed out after 120 seconds."}
+        if proc.returncode:
+            shutil.rmtree(target, ignore_errors=True)
+            return {"error": "GitHub clone failed.", "details": output.decode("utf-8", "replace")[-3000:]}
+        return {"project": project, "repository": clean_url, "branch": branch or "default",
+                "imported": True, "note": "Imported read-only source copy. Changes remain local drafts until approved."}
+    except OSError as exc:
+        shutil.rmtree(target, ignore_errors=True)
+        return {"error": f"Could not start git: {exc}"}
+
+
+async def workspace_git_status(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        base = _project_path(str(args.get("project", "")).strip())
+        if not (base / ".git").is_dir():
+            return {"error": "This workspace project is not a Git repository."}
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-C", str(base), "status", "--short", "--branch",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
+        output, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        if proc.returncode:
+            return {"error": output.decode("utf-8", "replace")[-2000:]}
+        return {"project": str(args.get("project")), "status": output.decode("utf-8", "replace")[:5000]}
+    except (ValueError, OSError, asyncio.TimeoutError) as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 async def workspace_list(args: dict[str, Any]) -> dict[str, Any]:
