@@ -16,9 +16,10 @@ from backend.storage import init_db, save_run
 from backend.patch_manager import create_draft, apply_draft
 from backend.tools import web_search, github_search
 from backend.workspace_tools import workspace_list, workspace_read, workspace_search, workspace_create_draft, workspace_run_checks
+from backend.tunnel_manager import quick_tunnel
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Agent API", version="0.4.0")
+app = FastAPI(title="Biggoj Agent API", version="0.5.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 legacy_agent = AgentOrchestrator()
 
@@ -31,6 +32,9 @@ class PatchDraftRequest(BaseModel):
 
 class PatchApplyRequest(BaseModel):
     draft_id: str
+    approved: bool = False
+
+class TunnelApprovalRequest(BaseModel):
     approved: bool = False
 
 @app.on_event("startup")
@@ -50,6 +54,7 @@ async def health():
         "mcp_configured": configured_mcp,
         "workspace_root": "workspace/projects",
         "self_planning": True,
+        "public_tunnel_enabled": os.getenv("BIGGOJ_ENABLE_PUBLIC_TUNNEL", "").lower() in {"1", "true", "yes"},
     }
 
 @app.post("/api/run/stream")
@@ -108,6 +113,9 @@ async def agent_run_stream(request: RunRequest):
                         "type": "object", "properties": {"project": {"type": "string"}, "mode": {"type": "string", "enum": ["python", "compile"]}},
                         "required": ["project", "mode"], "additionalProperties": False
                     }, workspace_run_checks),
+                    AgentTool("request_public_tunnel", "Request a public Cloudflare Quick Tunnel to preview the Biggoj server. The user must approve the public exposure in the app before it starts.", {
+                        "type": "object", "properties": {}, "additionalProperties": False
+                    }, lambda _: _tunnel_request()),
                 ]
                 tools.extend(mcp_bridge.agent_tools())
                 runtime = AgentRuntime(provider, tools=tools, max_steps=14, max_tokens=4096)
@@ -127,6 +135,27 @@ async def agent_run_stream(request: RunRequest):
             yield "data: " + json.dumps({"type": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False) + "\n\n"
     return StreamingResponse(events(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+async def _tunnel_request():
+    return {"tunnel_approval_required": True, "port": 8000,
+            "message": "A public tunnel exposes this app to the internet. Ask the user to approve it in the app before starting."}
+
+@app.post("/api/tunnel/start")
+async def tunnel_start(request: TunnelApprovalRequest):
+    try:
+        return quick_tunnel.start(approved=request.approved)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (RuntimeError, TimeoutError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+@app.post("/api/tunnel/stop")
+async def tunnel_stop():
+    return quick_tunnel.stop()
+
+@app.get("/api/tunnel/status")
+async def tunnel_status():
+    return quick_tunnel.status()
 
 @app.post("/api/patch/draft")
 async def patch_draft(request: PatchDraftRequest):
