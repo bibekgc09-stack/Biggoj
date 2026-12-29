@@ -15,9 +15,10 @@ from backend.orchestrator import AgentOrchestrator
 from backend.storage import init_db, save_run
 from backend.patch_manager import create_draft, apply_draft
 from backend.tools import web_search, github_search
+from backend.workspace_tools import workspace_list, workspace_read, workspace_search, workspace_create_draft, workspace_run_checks
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Agent API", version="0.3.0")
+app = FastAPI(title="Biggoj Agent API", version="0.4.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 legacy_agent = AgentOrchestrator()
 
@@ -44,10 +45,11 @@ async def home():
 async def health():
     configured_mcp = bool(os.getenv("BIGGOJ_MCP_SERVERS_JSON", "").strip())
     return {
-        "ok": True,
-        "service": "biggoj",
+        "ok": True, "service": "biggoj",
         "mode": "provider-agent" if os.getenv("ANTHROPIC_API_KEY") else "provider-key-required",
         "mcp_configured": configured_mcp,
+        "workspace_root": "workspace/projects",
+        "self_planning": True,
     }
 
 @app.post("/api/run/stream")
@@ -86,9 +88,29 @@ async def agent_run_stream(request: RunRequest):
                         "type": "object", "properties": {"query": {"type": "string"}},
                         "required": ["query"], "additionalProperties": False
                     }, github_search),
+                    AgentTool("workspace_list", "List files and folders in a named project workspace.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "path": {"type": "string"}},
+                        "required": ["project"], "additionalProperties": False
+                    }, workspace_list),
+                    AgentTool("workspace_read", "Read a text file from a project workspace.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "path": {"type": "string"}},
+                        "required": ["project", "path"], "additionalProperties": False
+                    }, workspace_read),
+                    AgentTool("workspace_search", "Search text across files in a project workspace.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "query": {"type": "string"}},
+                        "required": ["project", "query"], "additionalProperties": False
+                    }, workspace_search),
+                    AgentTool("workspace_create_draft", "Create a code-change draft in the project workspace. Does not apply it; user approval is required.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "path": {"type": "string"}, "content": {"type": "string"}},
+                        "required": ["project", "path", "content"], "additionalProperties": False
+                    }, workspace_create_draft),
+                    AgentTool("workspace_run_checks", "Run only predefined Python unittest or compile checks in a project workspace.", {
+                        "type": "object", "properties": {"project": {"type": "string"}, "mode": {"type": "string", "enum": ["python", "compile"]}},
+                        "required": ["project", "mode"], "additionalProperties": False
+                    }, workspace_run_checks),
                 ]
                 tools.extend(mcp_bridge.agent_tools())
-                runtime = AgentRuntime(provider, tools=tools, max_steps=10, max_tokens=4096)
+                runtime = AgentRuntime(provider, tools=tools, max_steps=14, max_tokens=4096)
                 yield "data: " + json.dumps({
                     "type": "step", "title": "Tools ready",
                     "detail": f"{len(tools)} tools available; {len(mcp_bridge.agent_tools())} from MCP."
