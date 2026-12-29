@@ -1,4 +1,4 @@
-name: Biggoj Android APK
+name: Build Biggog Android APK
 on:
   push:
     branches: [feat/opus-style-agent-core]
