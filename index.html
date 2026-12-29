@@ -1,51 +1,55 @@
 <!doctype html>
 <html lang="hi">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b1020">
-<title>Biggoj — AI Chat</title>
-<link rel="stylesheet" href="/assets/style.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f0f0f2"><meta name="color-scheme" content="light dark"><title>Biggoj AI</title>
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-<div class="chat-app">
-  <aside class="sidebar">
-    <div class="brand"><div class="brand-icon">B✦</div><div><b>Biggoj</b><small>AI Assistant</small></div></div>
-    <button id="newChat" class="new-chat">＋ नई चैट</button>
-    <div class="side-label">हाल की बातचीत</div>
-    <div id="history" class="history"><p class="history-empty">आपकी चैट यहाँ सेव होगी।</p></div>
-    <div class="sidebar-bottom"><span class="online-dot"></span><span id="connection">Python server जाँच रहा है…</span></div>
+<div class="app-shell">
+  <header class="topbar">
+    <button class="round-btn menu-btn" id="menuBtn" aria-label="Open menu"><span class="hamburger"></span></button>
+    <div class="top-actions">
+      <button class="round-btn" id="searchBtn" aria-label="Search chats">⌕</button>
+      <button class="top-chip" id="newChatBtn" aria-label="New chat"></button>
+      <button class="top-chip profile-chip" id="themeBtn" aria-label="Toggle theme"></button>
+    </div>
+  </header>
+  <div class="search-wrap" id="searchWrap" hidden><input id="chatSearch" type="search" placeholder="Search this conversation…"></div>
+  <aside class="drawer" id="drawer" hidden>
+    <div class="drawer-head"><strong>Biggoj AI</strong><button class="icon-btn" id="closeDrawer" aria-label="Close menu">×</button></div>
+    <button class="drawer-item" id="drawerNew">＋ New chat</button>
+    <button class="drawer-item" data-nav="activity">◷ Activity</button>
+    <button class="drawer-item" data-nav="tools">✧ Agent tools</button>
+    <div class="drawer-note">AI processing runs on connected cloud services. This app is the lightweight interface.</div>
   </aside>
-
-  <main class="chat-main">
-    <header class="chat-header">
-      <div><div class="eyebrow">PERSONAL AI · WEB RESEARCH</div><h1>Biggoj <span>Chat</span></h1></div>
-      <div class="model-chip"><i></i><span id="modelStatus">AI status जाँच रहा है</span></div>
-    </header>
-
-    <section id="chatMessages" class="messages" aria-live="polite">
-      <div id="welcome" class="welcome-chat">
-        <div class="welcome-symbol">✦</div>
-        <h2>नमस्ते! मैं Biggoj हूँ।</h2>
-        <p>सीधा सवाल पूछो। जरूरत हुई तो वेब पर खोजूँगा, स्रोत दिखाऊँगा और जवाब दूँगा।</p>
-        <div class="suggestions">
-          <button data-prompt="Python से कौन-कौन से काम किए जा सकते हैं? उदाहरण सहित समझाओ।">Python क्या कर सकता है?</button>
-          <button data-prompt="एक हल्का AI coding assistant बनाने का सही तरीका बताओ।">AI coding assistant</button>
-          <button data-prompt="आज की तकनीक की कोई महत्वपूर्ण खबर खोजकर स्रोत सहित बताओ।">आज की टेक खबरें खोजो</button>
+  <main class="conversation" id="conversation">
+    <div class="welcome" id="welcome"><div class="welcome-mark">✳</div><h1>Ask Biggoj</h1><p>बोलो या लिखो। रिसर्च, coding और अपने प्रोजेक्ट का काम करवाओ।</p></div>
+    <section class="chat-stream" id="steps" aria-live="polite"></section>
+    <section class="answer-area" id="result" aria-live="polite"></section>
+    <div class="run-state" id="runState">IDLE</div>
+  </main>
+  <footer class="composer-dock">
+    <div class="composer">
+      <textarea id="prompt" rows="1" maxlength="8000" placeholder="Ask" aria-label="Message Biggoj"></textarea>
+      <div class="composer-actions">
+        <div class="left-actions"><button class="round-btn pale" id="attachBtn" aria-label="Attach file">＋</button><span class="attach-label" id="attachLabel"></span><input id="fileInput" type="file" hidden></div>
+        <div class="right-actions">
+          <button class="round-btn pale" id="dictateBtn" aria-label="Dictate message">♩</button>
+          <button class="voice-btn" id="voiceBtn" type="button" aria-label="Start voice work"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></button>
+          <button class="send-btn" id="runBtn" type="button" aria-label="Send message">↑</button>
+          <button class="stop-btn" id="stopBtn" type="button" disabled aria-label="Stop generation">■</button>
         </div>
       </div>
-    </section>
-
-    <div class="composer-wrap">
-      <div id="activity" class="activity" aria-live="polite">तैयार हूँ — अपना सवाल लिखो।</div>
-      <form id="chatForm" class="composer">
-        <textarea id="prompt" rows="1" maxlength="8000" placeholder="Biggoj से कुछ भी पूछो…" aria-label="अपना सवाल लिखें"></textarea>
-        <div class="composer-bottom"><span>Enter भेजेगा · Shift + Enter नई लाइन</span><div><button type="button" id="stopBtn" class="stop-btn" disabled>रोकें</button><button type="submit" id="sendBtn" class="send-btn" aria-label="संदेश भेजें">↑</button></div></div>
-      </form>
-      <p class="disclaimer">जवाब उपलब्ध मॉडल और मिले स्रोतों पर निर्भर हैं। जरूरी जानकारी को मूल स्रोत से जाँचें।</p>
     </div>
-  </main>
+    <div class="voice-status" id="voiceStatus" role="status">Biggoj AI · Cloud connected interface</div>
+  </footer>
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button class="nav-item active" data-nav="chat" aria-label="Chat"><span>●</span><small>Chat</small></button>
+    <button class="nav-item" data-nav="activity" aria-label="History"><span>▤</span></button>
+    <button class="nav-item" data-nav="tools" aria-label="Agents"><span>◉</span></button>
+    <button class="nav-item" data-nav="settings" aria-label="Settings"><span>□</span></button>
+  </nav>
 </div>
-<script src="/assets/app.js" defer></script>
-</body>
-</html>
+<script src="assets/app.js" defer></script><script src="assets/voice-agent.js" defer></script><script src="assets/chat-shell.js" defer></script>
+</body></html>
