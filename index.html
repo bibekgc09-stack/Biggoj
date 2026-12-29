@@ -2,17 +2,17 @@
 <html lang="hi">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f4f5"><title>Biggoj AI</title>
+<meta name="theme-color" content="#f0f0f2"><meta name="color-scheme" content="light dark"><title>Biggoj AI</title>
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
 <div class="app-shell">
   <header class="topbar">
-    <button class="round-btn menu-btn" id="menuBtn" aria-label="Open menu"><span class="hamburger">☰</span></button>
+    <button class="round-btn menu-btn" id="menuBtn" aria-label="Open menu"><span class="hamburger"></span></button>
     <div class="top-actions">
       <button class="round-btn" id="searchBtn" aria-label="Search chats">⌕</button>
-      <button class="top-chip" id="newChatBtn" aria-label="New chat">＋</button>
-      <button class="top-chip profile-chip" id="themeBtn" aria-label="Toggle theme">◐</button>
+      <button class="top-chip" id="newChatBtn" aria-label="New chat"></button>
+      <button class="top-chip profile-chip" id="themeBtn" aria-label="Toggle theme"></button>
     </div>
   </header>
   <div class="search-wrap" id="searchWrap" hidden><input id="chatSearch" type="search" placeholder="Search this conversation…"></div>
@@ -24,24 +24,16 @@
     <div class="drawer-note">AI processing runs on connected cloud services. This app is the lightweight interface.</div>
   </aside>
   <main class="conversation" id="conversation">
-    <div class="welcome" id="welcome">
-      <div class="welcome-mark">✳</div>
-      <h1>Ask Biggoj</h1>
-      <p>बोलो या लिखो। रिसर्च, coding और अपने प्रोजेक्ट का काम करवाओ।</p>
-    </div>
+    <div class="welcome" id="welcome"><div class="welcome-mark">✳</div><h1>Ask Biggoj</h1><p>बोलो या लिखो। रिसर्च, coding और अपने प्रोजेक्ट का काम करवाओ।</p></div>
     <section class="chat-stream" id="steps" aria-live="polite"></section>
     <section class="answer-area" id="result" aria-live="polite"></section>
     <div class="run-state" id="runState">IDLE</div>
   </main>
   <footer class="composer-dock">
     <div class="composer">
-      <textarea id="prompt" rows="1" maxlength="8000" placeholder="Ask anything…" aria-label="Message Biggoj"></textarea>
+      <textarea id="prompt" rows="1" maxlength="8000" placeholder="Ask" aria-label="Message Biggoj"></textarea>
       <div class="composer-actions">
-        <div class="left-actions">
-          <button class="round-btn pale" id="attachBtn" aria-label="Attach file">＋</button>
-          <span class="attach-label" id="attachLabel"></span>
-          <input id="fileInput" type="file" hidden>
-        </div>
+        <div class="left-actions"><button class="round-btn pale" id="attachBtn" aria-label="Attach file">＋</button><span class="attach-label" id="attachLabel"></span><input id="fileInput" type="file" hidden></div>
         <div class="right-actions">
           <button class="round-btn pale" id="dictateBtn" aria-label="Dictate message">♩</button>
           <button class="voice-btn" id="voiceBtn" type="button" aria-label="Start voice work"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></button>
@@ -53,10 +45,10 @@
     <div class="voice-status" id="voiceStatus" role="status">Biggoj AI · Cloud connected interface</div>
   </footer>
   <nav class="bottom-nav" aria-label="Main navigation">
-    <button class="nav-item active" data-nav="chat"><span>◉</span><small>Chat</small></button>
-    <button class="nav-item" data-nav="activity"><span>◷</span><small>Activity</small></button>
-    <button class="nav-item" data-nav="tools"><span>✧</span><small>Agent</small></button>
-    <button class="nav-item" data-nav="settings"><span>⚙</span><small>Settings</small></button>
+    <button class="nav-item active" data-nav="chat" aria-label="Chat"><span>●</span><small>Chat</small></button>
+    <button class="nav-item" data-nav="activity" aria-label="History"><span>▤</span></button>
+    <button class="nav-item" data-nav="tools" aria-label="Agents"><span>◉</span></button>
+    <button class="nav-item" data-nav="settings" aria-label="Settings"><span>□</span></button>
   </nav>
 </div>
 <script src="/assets/app.js" defer></script><script src="/assets/voice-agent.js" defer></script><script src="/assets/chat-shell.js" defer></script>
