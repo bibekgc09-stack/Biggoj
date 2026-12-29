@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
 from typing import AsyncIterator
 from fastapi import FastAPI, HTTPException
@@ -9,13 +10,14 @@ from pydantic import BaseModel, Field
 
 from backend.agent_runtime import AgentRuntime, AgentTool
 from backend.llm_provider import AnthropicProvider, ProviderError
+from backend.mcp_registry import MCPConfigError, MCPToolBridge
 from backend.orchestrator import AgentOrchestrator
 from backend.storage import init_db, save_run
 from backend.patch_manager import create_draft, apply_draft
 from backend.tools import web_search, github_search
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="Biggoj Agent API", version="0.2.0")
+app = FastAPI(title="Biggoj Agent API", version="0.3.0")
 app.mount("/assets", StaticFiles(directory=ROOT / "assets"), name="assets")
 legacy_agent = AgentOrchestrator()
 
@@ -40,10 +42,12 @@ async def home():
 
 @app.get("/api/health")
 async def health():
+    configured_mcp = bool(os.getenv("BIGGOJ_MCP_SERVERS_JSON", "").strip())
     return {
         "ok": True,
         "service": "biggoj",
-        "mode": "provider-agent" if __import__("os").getenv("ANTHROPIC_API_KEY") else "provider-key-required",
+        "mode": "provider-agent" if os.getenv("ANTHROPIC_API_KEY") else "provider-key-required",
+        "mcp_configured": configured_mcp,
     }
 
 @app.post("/api/run/stream")
@@ -68,29 +72,37 @@ async def agent_run_stream(request: RunRequest):
         provider = AnthropicProvider()
     except ProviderError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    tools = [
-        AgentTool("web_search", "Search the public web for current information. Read-only.", {
-            "type": "object", "properties": {"query": {"type": "string"}},
-            "required": ["query"], "additionalProperties": False
-        }, web_search),
-        AgentTool("github_repo_search", "Search public GitHub repositories relevant to the task. Read-only.", {
-            "type": "object", "properties": {"query": {"type": "string"}},
-            "required": ["query"], "additionalProperties": False
-        }, github_search),
-    ]
-    runtime = AgentRuntime(provider, tools=tools, max_steps=10, max_tokens=4096)
 
     async def events() -> AsyncIterator[str]:
         final = None
         try:
-            async for event in runtime.run(request.prompt):
-                if event.get("type") == "result":
-                    final = event.get("data")
-                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            async with MCPToolBridge() as mcp_bridge:
+                tools = [
+                    AgentTool("web_search", "Search the public web for current information. Read-only.", {
+                        "type": "object", "properties": {"query": {"type": "string"}},
+                        "required": ["query"], "additionalProperties": False
+                    }, web_search),
+                    AgentTool("github_repo_search", "Search public GitHub repositories relevant to the task. Read-only.", {
+                        "type": "object", "properties": {"query": {"type": "string"}},
+                        "required": ["query"], "additionalProperties": False
+                    }, github_search),
+                ]
+                tools.extend(mcp_bridge.agent_tools())
+                runtime = AgentRuntime(provider, tools=tools, max_steps=10, max_tokens=4096)
+                yield "data: " + json.dumps({
+                    "type": "step", "title": "Tools ready",
+                    "detail": f"{len(tools)} tools available; {len(mcp_bridge.agent_tools())} from MCP."
+                }, ensure_ascii=False) + "\n\n"
+                async for event in runtime.run(request.prompt):
+                    if event.get("type") == "result":
+                        final = event.get("data")
+                    yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
             if final:
                 save_run(request.prompt, final)
-        except Exception as exc:
+        except MCPConfigError as exc:
             yield "data: " + json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n\n"
+        except Exception as exc:
+            yield "data: " + json.dumps({"type": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False) + "\n\n"
     return StreamingResponse(events(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

@@ -1,34 +1,25 @@
-# Biggoj agent architecture — Phase 1
+# Biggoj agent architecture
 
-## Goal
-Build an agent that plans engineering work, uses approved tools, inspects results,
-makes changes in a controlled workspace, and verifies outcomes. This is an agent
-architecture, not a claim that Biggoj reproduces Anthropic model weights or capability.
+Biggoj uses a server-side model provider, bounded tool loop, and a streaming chat endpoint.
 
-## Current phase
-- Provider-isolated Anthropic Messages API adapter in backend/llm_provider.py.
-- Cost-aware model selection in backend/model_router.py: routine tasks use Sonnet;
-  complex engineering tasks use Opus. BIGGOJ_MODEL can pin a model.
-- Bounded tool loop in backend/agent_runtime.py with a 20-step hard ceiling.
-- Write tools are approval-required and stop for approval rather than executing.
-- No model weights are downloaded; inference uses a remote API and no Kaggle GPU.
+## Current foundation
 
-## Required server environment
-- ANTHROPIC_API_KEY: secret, set only in the backend host's secret manager.
-- Optional ANTHROPIC_BASE_URL: compatible gateway URL.
-- Optional BIGGOJ_MODEL: explicit model override.
+- Anthropic Messages API adapter; credentials are read only from the backend environment.
+- Cost-aware routing between Claude Opus 5.6 for complex engineering tasks and Sonnet 5.6 for routine work.
+- Streaming FastAPI endpoint at `POST /api/agent/run/stream`.
+- Built-in read-only public web search and GitHub repository search.
+- Optional MCP Streamable HTTP connections configured through `BIGGOJ_MCP_SERVERS_JSON`.
+- MCP tool calls are namespaced; only exact tool names in each server's `read_only_tools` list execute automatically. Other remote tools stop at an approval-required event.
+- Existing patch draft/apply routes remain separate; no remote MCP write is performed automatically.
 
-Never put provider keys in browser JavaScript, APK assets, Git commits, logs,
-or public repository files.
+## Security boundaries
 
-## Next phases
-1. Wire the runtime into the existing FastAPI SSE endpoint and preserve cancellation.
-2. Add read-only workspace tools (list/read/search) and bounded shell/test execution in an isolated workspace.
-3. Add MCP client support with per-server allowlists, schema validation, timeouts, and audit logs.
-4. Add explicit approvals for GitHub writes, deployments, deletes, purchases, and other side effects.
-5. Add evaluation tasks for repository understanding, multi-file changes, bug fixes, tests,
-   tool selection, refusal behavior, and recovery after tool errors.
+- Never expose provider or MCP secrets to the browser.
+- MCP endpoints must use HTTPS, except localhost development.
+- Credentials are referenced by environment variable names, not stored in the JSON config.
+- Retrieved pages, files and tool outputs are untrusted data.
+- Agent step and token budgets are bounded.
 
-## Cost and limits
-Opus API use is paid. Use it selectively for difficult tasks; use a cheaper model for
-routine tasks. This phase does not promise a free Opus endpoint or an always-on free server.
+## Remaining work
+
+This is not yet a full autonomous coding system. Workspace-aware repository editing, isolated command execution, approval/resume UI, OAuth-based MCP authorization, STDIO MCP servers, browser automation, persistent task checkpoints, and end-to-end evaluations still need implementation. Real Opus requests also require a valid paid Anthropic API key in the backend environment.
