@@ -29,8 +29,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Load signing key
+        env:
+          KS_B64: ${{ secrets.BIGGOJ_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.BIGGOJ_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "No signing key available; using debug key"; exit 0; fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/biggoj.jks"
+          ALIAS=$(keytool -list -v -keystore "$RUNNER_TEMP/biggoj.jks" -storepass "$KS_PASS" | sed -n 's/^Alias name: //p' | head -1)
+          test -n "$ALIAS"
+          echo "BIGGOJ_KEYSTORE_FILE=$RUNNER_TEMP/biggoj.jks" >> "$GITHUB_ENV"
+          echo "BIGGOJ_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+        env:
+          BIGGOJ_KEYSTORE_PASSWORD: ${{ secrets.BIGGOJ_KEYSTORE_PASSWORD }}
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4

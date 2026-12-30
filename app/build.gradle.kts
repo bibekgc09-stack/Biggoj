@@ -5,6 +5,15 @@ plugins {
 }
 
 android {
+    val keystore = System.getenv("BIGGOJ_KEYSTORE_FILE")
+    if (keystore != null) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("BIGGOJ_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("BIGGOJ_KEY_ALIAS")
+            keyPassword = System.getenv("BIGGOJ_KEYSTORE_PASSWORD")
+        }
+    }
     namespace = "com.biggoj.app"
     compileSdk = 35
 
