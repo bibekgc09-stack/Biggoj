@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,3 +39,11 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish pre-release
+        if: github.ref == 'refs/heads/feat/live-browser-agent'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Biggoj-live-browser.apk
+          gh release create "live-browser-${{ github.run_number }}" Biggoj-live-browser.apk --target "${{ github.sha }}" --prerelease --title "Biggoj Live Browser (test build ${{ github.run_number }})" --notes "Debug test build of feat/live-browser-agent. Not tested on a phone yet."
