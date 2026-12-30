@@ -31,7 +31,7 @@ private val Ink = Color(0xFF101827)
 private val Violet = Color(0xFF7057E8)
 private val Muted = Color(0xFF8792A5)
 private val Surface = Color(0xFFF5F6FB)
-private const val API_BASE = "https://om-namahshivay.bibekgc07.workers.dev/v1"
+private const val API_BASE = "https://biggoj-ai.bsl-video-call.workers.dev/v1"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -233,7 +233,7 @@ private suspend fun askBackend(prompt: String): String = withContext(Dispatchers
             requestMethod = "POST"; connectTimeout = 12000; readTimeout = 20000; doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }
-        val body = JSONObject().put("model", "om-namah-shivay-student").put(
+        val body = JSONObject().put("model", "opus-agent").put(
             "messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
         ).toString()
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
