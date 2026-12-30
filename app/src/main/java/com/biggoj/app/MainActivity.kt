@@ -1,0 +1,314 @@
+package com.biggoj.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val API = "https://biggoj-ai.bsl-video-call.workers.dev/v1/chat/completions"
+
+private data class Msg(val role: String, val text: String)
+private data class Chat(val id: Long, val msgs: List<Msg>)
+
+private val agents = listOf(
+    "Assistant" to "You are Biggoj, a helpful assistant.",
+    "Coding" to "You are a careful coding assistant.",
+    "Science" to "You are a clear science teacher.",
+    "Backend" to "You are a backend development expert."
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val scheme = if (dark) darkColorScheme(
+                primary = Color.White, onPrimary = Color.Black, background = Color(0xFF111111),
+                surface = Color(0xFF1B1B1B), surfaceVariant = Color(0xFF2A2A2A)
+            ) else lightColorScheme(
+                primary = Color(0xFF191919), onPrimary = Color.White, background = Color(0xFFEFEFEF),
+                surface = Color.White, surfaceVariant = Color(0xFFF2F2F2)
+            )
+            MaterialTheme(colorScheme = scheme) { BiggojApp() }
+        }
+    }
+}
+
+private fun load(c: Context): List<Chat> = try {
+    val a = JSONArray(c.getSharedPreferences("biggoj", 0).getString("chats", "[]"))
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        val m = o.getJSONArray("m")
+        Chat(o.getLong("id"), (0 until m.length()).map { Msg(m.getJSONObject(it).getString("r"), m.getJSONObject(it).getString("t")) })
+    }
+} catch (_: Exception) { emptyList() }
+
+private fun save(c: Context, chats: List<Chat>) {
+    val a = JSONArray()
+    chats.forEach { chat ->
+        val m = JSONArray()
+        chat.msgs.forEach { m.put(JSONObject().put("r", it.role).put("t", it.text)) }
+        a.put(JSONObject().put("id", chat.id).put("m", m))
+    }
+    c.getSharedPreferences("biggoj", 0).edit().putString("chats", a.toString()).apply()
+}
+
+private suspend fun ask(system: String, history: List<Msg>): Msg = withContext(Dispatchers.IO) {
+    try {
+        val list = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+        history.filter { it.role != "error" }.takeLast(12).forEach {
+            list.put(JSONObject().put("role", it.role).put("content", it.text))
+        }
+        val con = URL(API).openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.connectTimeout = 15000
+        con.readTimeout = 120000
+        con.doOutput = true
+        con.setRequestProperty("Content-Type", "application/json")
+        con.outputStream.use { it.write(JSONObject().put("model", "opus-agent").put("messages", list).toString().toByteArray()) }
+        val code = con.responseCode
+        if (code !in 200..299) {
+            Msg("error", if (code == 503) "AI model अभी बंद है (503)।" else "Server error: HTTP $code")
+        } else {
+            val body = con.inputStream.bufferedReader().use { it.readText() }
+            Msg("assistant", JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"))
+        }
+    } catch (_: Exception) { Msg("error", "Server से connection नहीं हो पाया।") }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, label: String, color: Color = MaterialTheme.colorScheme.surface,
+                        tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = color, modifier = Modifier.size(42.dp)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint) }
+    }
+}
+
+@Composable
+private fun BiggojApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val chats = remember { mutableStateListOf<Chat>().apply { addAll(load(context)) } }
+    var current by remember { mutableStateOf(System.currentTimeMillis()) }
+    var tab by remember { mutableStateOf("Chat") }
+    var input by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf<String?>(null) }
+    var agent by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var speakNext by remember { mutableStateOf(false) }
+    var voiceMode by remember { mutableStateOf(false) }
+    val tts = remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(Unit) {
+        tts.value = TextToSpeech(context) {}
+        onDispose { tts.value?.shutdown() }
+    }
+
+    fun add(id: Long, msg: Msg) {
+        val i = chats.indexOfFirst { it.id == id }
+        if (i >= 0) chats[i] = chats[i].copy(msgs = chats[i].msgs + msg) else chats.add(0, Chat(id, listOf(msg)))
+        save(context, chats)
+    }
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty() || busy) return
+        val id = current
+        val speak = speakNext
+        speakNext = false
+        input = ""
+        busy = true
+        add(id, Msg("user", text))
+        scope.launch {
+            val reply = ask(agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty())
+            if (chats.any { it.id == id }) add(id, reply)
+            if (speak) tts.value?.speak(reply.text, TextToSpeech.QUEUE_FLUSH, null, "reply")
+            busy = false
+        }
+    }
+    fun newChat() { current = System.currentTimeMillis(); input = ""; query = null; tab = "Chat" }
+
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (heard != null) {
+            input = heard
+            if (voiceMode) { speakNext = true; send() }
+        }
+    }
+    fun listen(voice: Boolean) {
+        voiceMode = voice
+        tts.value?.stop()
+        try {
+            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        } catch (_: Exception) { input = "इस फ़ोन पर speech recognition उपलब्ध नहीं है" }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val text = try {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { r ->
+                    val buf = CharArray(4000)
+                    val n = r.read(buf)
+                    if (n > 0) String(buf, 0, n) else ""
+                }.orEmpty()
+            } catch (_: Exception) { "" }
+            input = (input + "\n" + text).trim()
+        }
+    }
+
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet {
+            Text("Biggoj", Modifier.padding(24.dp), fontSize = 22.sp)
+            listOf("Chat", "History", "Agents", "Settings").forEach { name ->
+                NavigationDrawerItem(label = { Text(name) }, selected = tab == name,
+                    onClick = { tab = name; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+        }
+    }) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(Icons.Rounded.Menu, "Menu") { scope.launch { drawer.open() } }
+                Spacer(Modifier.weight(1f))
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+                    Row {
+                        RoundButton(Icons.Rounded.Search, "Search") { tab = "Chat"; query = if (query == null) "" else null }
+                        RoundButton(Icons.Rounded.EditNote, "New chat") { newChat() }
+                        Box {
+                            RoundButton(Icons.Rounded.MoreHoriz, "More") { menu = true }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("Delete this chat") }, onClick = {
+                                    chats.removeAll { it.id == current }; save(context, chats); newChat(); menu = false
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            Surface(Modifier.fillMaxWidth().weight(1f), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
+                        when (tab) {
+                            "History" -> LazyColumn {
+                                if (chats.isEmpty()) item { Text("अभी कोई chat नहीं है") }
+                                items(chats) { chat ->
+                                    ListItem(
+                                        headlineContent = { Text(chat.msgs.firstOrNull()?.text.orEmpty(), maxLines = 1) },
+                                        trailingContent = {
+                                            IconButton({ chats.remove(chat); save(context, chats) }) { Icon(Icons.Rounded.Delete, "Delete") }
+                                        },
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                        leadingContent = {
+                                            IconButton({ current = chat.id; tab = "Chat" }) { Icon(Icons.Rounded.Forum, "Open") }
+                                        }
+                                    )
+                                }
+                            }
+                            "Agents" -> Column {
+                                agents.forEachIndexed { i, a ->
+                                    FilterChip(selected = agent == i, onClick = { agent = i; tab = "Chat" }, label = { Text(a.first) })
+                                }
+                            }
+                            "Settings" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Theme फ़ोन की setting के हिसाब से बदलती है।")
+                                Button({ chats.clear(); save(context, chats); newChat() }) { Text("सारी chat history मिटाएँ") }
+                            }
+                            else -> {
+                                val all = chats.firstOrNull { it.id == current }?.msgs.orEmpty()
+                                val shown = all.filter { query.isNullOrBlank() || it.text.contains(query!!, true) }
+                                val state = rememberLazyListState()
+                                LaunchedEffect(all.size) { if (shown.isNotEmpty()) state.animateScrollToItem(shown.lastIndex) }
+                                Column {
+                                    if (query != null) OutlinedTextField(query!!, { query = it }, Modifier.fillMaxWidth(),
+                                        placeholder = { Text("Search") }, singleLine = true)
+                                    SelectionContainer(Modifier.weight(1f)) {
+                                        LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            items(shown) { m ->
+                                                Box(Modifier.fillMaxWidth(), contentAlignment = if (m.role == "user") Alignment.CenterEnd else Alignment.CenterStart) {
+                                                    Surface(shape = RoundedCornerShape(20.dp),
+                                                        color = if (m.role == "user") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent) {
+                                                        Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
+                    if (tab == "Chat") Surface(Modifier.fillMaxWidth().padding(horizontal = 15.dp), shape = RoundedCornerShape(32.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 2.dp) {
+                        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RoundButton(Icons.Rounded.Add, "Attach text file", MaterialTheme.colorScheme.surfaceVariant) { picker.launch("text/*") }
+                            BasicTextField(input, { input = it }, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 4,
+                                textStyle = TextStyle(fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                decorationBox = { field ->
+                                    if (input.isEmpty()) Text("Ask", fontSize = 18.sp, color = Color.Gray)
+                                    field()
+                                })
+                            RoundButton(Icons.Rounded.Mic, "Microphone", MaterialTheme.colorScheme.surfaceVariant) { listen(false) }
+                            Spacer(Modifier.width(8.dp))
+                            RoundButton(if (input.isBlank()) Icons.Rounded.GraphicEq else Icons.Rounded.ArrowUpward,
+                                if (input.isBlank()) "Voice" else "Send",
+                                MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) {
+                                if (input.isBlank()) listen(true) else send()
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf("Chat" to Icons.Rounded.Forum, "History" to Icons.Rounded.History,
+                            "Agents" to Icons.Rounded.SmartToy, "Settings" to Icons.Rounded.Settings).forEach { (name, icon) ->
+                            Surface(onClick = { tab = name }, shape = CircleShape,
+                                color = if (tab == name) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent) {
+                                Column(Modifier.width(72.dp).padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(icon, name)
+                                    Text(name, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

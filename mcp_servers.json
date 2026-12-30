@@ -1,0 +1,4 @@
+{
+  "_comment": "Add MCP stdio servers here. Biggoj starts configured commands locally. Never put API keys directly in this file; use environment variables.",
+  "mcpServers": {}
+}

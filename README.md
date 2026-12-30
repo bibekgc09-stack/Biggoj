@@ -1,50 +1,43 @@
-# Biggoj Agent
+# Biggoj — Lightweight Web Research Chat
 
-Android-friendly, local-first coding and research agent starter.
+Biggoj is a small Python/FastAPI chat app designed to run without a local LLM, Ollama, Llama, GPU, or model download.
 
-## Current scope
-- Responsive prompt workspace with live Server-Sent Events (SSE) activity.
-- Python FastAPI controller and bounded task loop (maximum 5 iterations, 35-second budget).
-- Optional public GitHub repository search for research-oriented prompts.
-- SQLite run history.
-- Safe patch draft/apply service restricted to workspace/projects; applying requires explicit approval and creates a backup.
-- MCP integration boundary documented separately; no tools are executed automatically.
-- No paid API key is required for this starter.
+## What it does
+- Replies to greetings immediately without making a search request.
+- Searches public web engines (DuckDuckGo HTML, Bing HTML, Wikipedia OpenSearch) in parallel when a question needs information.
+- Opens a small number of public result pages and extracts readable text.
+- Builds a short extractive answer from matching source sentences and displays source links.
+- Keeps chat history in SQLite.
+- Uses ordinary Python + HTTPX; no heavy AI model is installed or downloaded.
 
-**Honesty note:** the current orchestrator is deterministic and rule-based. It demonstrates task planning, bounded iterations, research lookup and traceable output. It is not yet an LLM-powered autonomous coder.
-
-## Run locally
-Python 3.10+ recommended.
-
-    python -m venv .venv
-    # Windows: .venv\\Scripts\\activate
-    # macOS/Linux/Android Termux: source .venv/bin/activate
+## Run in Termux
+    pkg update -y
+    pkg install python git -y
+    git clone -b feat/local-llm-agent https://github.com/bibekgc09-stack/Biggoj.git
+    cd Biggoj
     pip install -r requirements.txt
-    uvicorn backend.main:app --host 127.0.0.1 --port 8000
+    python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
-Open http://127.0.0.1:8000. On Android, Termux can run the backend; keep the process active while testing. Binding to 127.0.0.1 keeps this unauthenticated prototype local. Do not expose it to the public internet.
+Open http://127.0.0.1:8000 in the phone browser. Keep Termux running.
 
-## Architecture
-Browser UI -> POST /api/run/stream (SSE) -> FastAPI -> bounded AgentOrchestrator -> GitHub Research adapter / SQLite / MCP boundary.
-Patch API -> safe workspace-only draft -> explicit approved apply -> backup + atomic file replace.
+## Android APK
+The `app/` directory contains a lightweight native Android WebView shell. It does not bundle the Python server: on first launch, enter the URL of a running Biggoj backend. For a backend running in Termux on the same phone, use `http://127.0.0.1:8000`. For a deployed backend, use its HTTPS URL.
 
-## Patch API
-- POST /api/patch/draft with JSON { "path":"src/example.py", "content":"..." } creates a diff draft under data/patches.
-- POST /api/patch/apply with JSON { "draft_id":"<returned-id>", "approved":true } applies it only inside workspace/projects and backs up an existing file.
-- Allowed file extensions are intentionally limited. No shell commands or arbitrary code execution are performed.
+GitHub Actions workflow: `.github/workflows/build-apk.yml`. It builds an installable debug APK and uploads it as the `Biggoj-debug-apk` artifact for 14 days. Open the repository's Actions tab, select the successful **Build Biggoj APK** run, and download the artifact. A release APK is not signed yet; do not distribute an unsigned release build.
 
-## Project layout
-- backend/main.py: FastAPI routes and SSE
-- backend/orchestrator.py: bounded planning/review loop
-- backend/research.py: public GitHub repository research
-- backend/storage.py: SQLite history
-- backend/patch_manager.py: safe patch drafts and explicit apply
-- mcp/README.md: MCP integration and approval policy
-- assets/: responsive frontend
+## How answers work
+This version is deliberately lightweight and is not an LLM. It ranks sentences from fetched web pages and search snippets by overlap with the user's question. It can provide source-grounded excerpts and a compact summary, but it cannot reason or paraphrase like ChatGPT. Search providers and websites can rate-limit, block, or change their HTML. If no sources can be fetched, it reports that honestly.
 
-## Safety and limitations
-- Research results are references, not proof of quality or license compatibility. Check each source license before reuse.
-- Patch application is limited to workspace/projects, not the running source tree.
-- No arbitrary shell commands, automatic code execution, or unreviewed source overwrites.
-- Configure model providers and MCP servers later, with server-side secrets and explicit permission checks.
-- Free public APIs can impose rate limits and availability changes.
+## Browser reader
+The public-page reader uses HTTP/HTML extraction by default. Playwright/Chromium is optional and not required for the basic build. Local/private IP addresses and non-http(s) URL schemes are blocked. Login/CAPTCHA restrictions are not bypassed.
+
+## MCP
+The Python MCP stdio client remains available through the API status endpoint. MCP servers are separate programs and are not required for basic web search.
+
+## API
+- GET /api/health
+- GET /api/mcp/status
+- GET /api/chat/history
+- POST /api/run/stream
+- POST /api/patch/draft
+- POST /api/patch/apply (requires explicit approval)
