@@ -99,19 +99,22 @@ private fun save(c: Context, chats: List<Chat>) {
     c.getSharedPreferences("biggoj", 0).edit().putString("chats", a.toString()).apply()
 }
 
-private suspend fun ask(system: String, history: List<Msg>): Msg = withContext(Dispatchers.IO) {
+private suspend fun ask(c: Context, system: String, history: List<Msg>): Msg = withContext(Dispatchers.IO) {
     try {
         val list = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         history.filter { it.role != "error" }.takeLast(12).forEach {
             list.put(JSONObject().put("role", it.role).put("content", it.text))
         }
-        val con = URL(API).openConnection() as HttpURLConnection
+        val prefs = c.getSharedPreferences("biggoj", 0)
+        val custom = prefs.getString("apiUrl", "").orEmpty()
+        val con = URL(custom.ifEmpty { API }).openConnection() as HttpURLConnection
+        if (custom.isNotEmpty()) con.setRequestProperty("Authorization", "Bearer " + prefs.getString("apiKey", ""))
         con.requestMethod = "POST"
         con.connectTimeout = 15000
         con.readTimeout = 120000
         con.doOutput = true
         con.setRequestProperty("Content-Type", "application/json")
-        con.outputStream.use { it.write(JSONObject().put("model", "opus-agent").put("messages", list).toString().toByteArray()) }
+        con.outputStream.use { it.write(JSONObject().put("model", if (custom.isEmpty()) "opus-agent" else prefs.getString("apiModel", "")).put("messages", list).toString().toByteArray()) }
         val code = con.responseCode
         if (code !in 200..299) {
             Msg("error", if (code == 503) "AI model अभी बंद है (503)।" else "Server error: HTTP $code")
@@ -168,7 +171,7 @@ private fun BiggojApp() {
         busy = true
         add(id, Msg("user", text))
         scope.launch {
-            val reply = ask(agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty())
+            val reply = ask(context, agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty())
             if (chats.any { it.id == id }) add(id, reply)
             if (reply.model.isNotEmpty()) {
                 model = modelName(reply.model)
@@ -263,10 +266,7 @@ private fun BiggojApp() {
                                     FilterChip(selected = agent == i, onClick = { agent = i; tab = "Chat" }, label = { Text(a.first) })
                                 }
                             }
-                            "Settings" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Theme फ़ोन की setting के हिसाब से बदलती है।")
-                                Button({ chats.clear(); save(context, chats); newChat() }) { Text("सारी chat history मिटाएँ") }
-                            }
+                            "Settings" -> SettingsScreen { chats.clear(); save(context, chats); newChat() }
                             else -> {
                                 val all = chats.firstOrNull { it.id == current }?.msgs.orEmpty()
                                 val shown = all.filter { query.isNullOrBlank() || it.text.contains(query!!, true) }
