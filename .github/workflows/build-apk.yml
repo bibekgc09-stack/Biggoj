@@ -29,8 +29,23 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restore permanent signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.BIGGOJ_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Signing key secret missing"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/biggoj.p12"
+
       - name: Build debug APK
+        env:
+          BIGGOJ_KEYSTORE: ${{ runner.temp }}/biggoj.p12
+          BIGGOJ_KEYSTORE_PASSWORD: ${{ secrets.BIGGOJ_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify signing certificate
+        run: |
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "d6e42240319c3cedb12aac8b91dbeaec493bd7fcf9b2d3709de65c3b1f263aa7"
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
