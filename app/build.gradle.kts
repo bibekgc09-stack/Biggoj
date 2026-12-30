@@ -12,8 +12,20 @@ android {
         applicationId = "com.biggoj.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 2
         versionName = "1.1.0"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            System.getenv("BIGGOJ_KEYSTORE")?.let {
+                storeFile = file(it)
+                storeType = "pkcs12"
+                storePassword = System.getenv("BIGGOJ_KEYSTORE_PASSWORD")
+                keyAlias = "biggoj"
+                keyPassword = System.getenv("BIGGOJ_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
