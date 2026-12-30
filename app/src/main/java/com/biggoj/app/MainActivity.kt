@@ -44,8 +44,16 @@ import java.net.URL
 
 private const val API = "https://biggoj-ai.bsl-video-call.workers.dev/v1/chat/completions"
 
-private data class Msg(val role: String, val text: String)
+private data class Msg(val role: String, val text: String, val model: String = "")
 private data class Chat(val id: Long, val msgs: List<Msg>)
+
+private fun modelName(id: String) = when {
+    id.contains("gpt-oss-120b") -> "GPT-OSS 120B"
+    id.contains("llama-3.3-70b") -> "Llama 3.3 70B"
+    id.contains("qwen3-30b") -> "Qwen3 30B"
+    id.contains("opus-agent") || id.contains("qwen2.5-coder") -> "Qwen2.5 Coder 14B"
+    else -> id.substringAfterLast('/')
+}
 
 private val agents = listOf(
     "Assistant" to "You are Biggoj, a helpful assistant.",
@@ -109,7 +117,8 @@ private suspend fun ask(system: String, history: List<Msg>): Msg = withContext(D
             Msg("error", if (code == 503) "AI model अभी बंद है (503)।" else "Server error: HTTP $code")
         } else {
             val body = con.inputStream.bufferedReader().use { it.readText() }
-            Msg("assistant", JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"))
+            val json = JSONObject(body)
+            Msg("assistant", json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"), json.optString("model"))
         }
     } catch (_: Exception) { Msg("error", "Server से connection नहीं हो पाया।") }
 }
@@ -134,6 +143,7 @@ private fun BiggojApp() {
     var query by remember { mutableStateOf<String?>(null) }
     var agent by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf(context.getSharedPreferences("biggoj", 0).getString("model", "").orEmpty()) }
     var menu by remember { mutableStateOf(false) }
     var speakNext by remember { mutableStateOf(false) }
     var voiceMode by remember { mutableStateOf(false) }
@@ -160,6 +170,10 @@ private fun BiggojApp() {
         scope.launch {
             val reply = ask(agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty())
             if (chats.any { it.id == id }) add(id, reply)
+            if (reply.model.isNotEmpty()) {
+                model = modelName(reply.model)
+                context.getSharedPreferences("biggoj", 0).edit().putString("model", model).apply()
+            }
             if (speak) tts.value?.speak(reply.text, TextToSpeech.QUEUE_FLUSH, null, "reply")
             busy = false
         }
@@ -206,7 +220,10 @@ private fun BiggojApp() {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.Rounded.Menu, "Menu") { scope.launch { drawer.open() } }
-                Spacer(Modifier.weight(1f))
+                Column(Modifier.weight(1f).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Biggoj AI", fontSize = 16.sp, maxLines = 1, color = MaterialTheme.colorScheme.onBackground)
+                    if (model.isNotEmpty()) Text(model, fontSize = 11.sp, maxLines = 1, color = Color.Gray)
+                }
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
                     Row {
                         RoundButton(Icons.Rounded.Search, "Search") { tab = "Chat"; query = if (query == null) "" else null }
