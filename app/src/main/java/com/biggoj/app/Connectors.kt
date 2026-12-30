@@ -69,6 +69,7 @@ fun SettingsScreen(onClear: () -> Unit) {
             visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AccountSection()
         Text("API connector", style = MaterialTheme.typography.titleMedium)
         field(apiUrl, "Chat completions URL (https)") { apiUrl = it.trim() }
         field(apiKey, "API key", true) { apiKey = it.trim() }
@@ -93,5 +94,65 @@ fun SettingsScreen(onClear: () -> Unit) {
         Text(mcpStatus)
         HorizontalDivider()
         OutlinedButton(onClear) { Text("सारी chat history मिटाएँ") }
+    }
+}
+
+private const val AUTH = "https://biggoj-ai.bsl-video-call.workers.dev/auth/"
+
+private fun auth(c: Context, path: String, body: JSONObject): String = try {
+    val con = URL(AUTH + path).openConnection() as HttpURLConnection
+    con.requestMethod = "POST"
+    con.connectTimeout = 15000
+    con.readTimeout = 30000
+    con.doOutput = true
+    con.setRequestProperty("Content-Type", "application/json")
+    con.outputStream.use { it.write(body.toString().toByteArray()) }
+    val ok = con.responseCode in 200..299
+    val json = JSONObject((if (ok) con.inputStream else con.errorStream).bufferedReader().use { it.readText() })
+    if (!ok) "नहीं हुआ: " + json.optString("error")
+    else if (json.optString("access_token").isEmpty()) "Account बन गया। Email में link से confirm करें, फिर login करें।"
+    else {
+        c.getSharedPreferences("biggoj", 0).edit()
+            .putString("access", json.getString("access_token"))
+            .putString("refresh", json.getString("refresh_token"))
+            .putLong("expires", System.currentTimeMillis() + json.getLong("expires_in") * 1000).apply()
+        "Login हो गया"
+    }
+} catch (e: Exception) { "Connection error: ${e.message}" }
+
+fun sessionToken(c: Context): String {
+    val prefs = c.getSharedPreferences("biggoj", 0)
+    val refresh = prefs.getString("refresh", "").orEmpty()
+    if (refresh.isNotEmpty() && System.currentTimeMillis() > prefs.getLong("expires", 0) - 60000)
+        auth(c, "refresh", JSONObject().put("refresh_token", refresh))
+    return prefs.getString("access", "").orEmpty()
+}
+
+@Composable
+fun AccountSection() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("biggoj", 0) }
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf(if (prefs.getString("access", "").isNullOrEmpty()) "Login नहीं है" else "Login हो गया") }
+    fun go(path: String) {
+        status = "रुकिए…"
+        scope.launch {
+            status = withContext(Dispatchers.IO) { auth(context, path, JSONObject().put("email", email.trim()).put("password", password)) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Account", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email") }, singleLine = true)
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ go("login") }) { Text("Login") }
+            OutlinedButton({ go("signup") }) { Text("नया account") }
+            TextButton({ prefs.edit().remove("access").remove("refresh").remove("expires").apply(); status = "Logout हो गया" }) { Text("Logout") }
+        }
+        Text(status)
+        HorizontalDivider()
     }
 }

@@ -108,7 +108,8 @@ private suspend fun ask(c: Context, system: String, history: List<Msg>): Msg = w
         val prefs = c.getSharedPreferences("biggoj", 0)
         val custom = prefs.getString("apiUrl", "").orEmpty()
         val con = URL(custom.ifEmpty { API }).openConnection() as HttpURLConnection
-        if (custom.isNotEmpty()) con.setRequestProperty("Authorization", "Bearer " + prefs.getString("apiKey", ""))
+        val bearer = if (custom.isNotEmpty()) prefs.getString("apiKey", "").orEmpty() else sessionToken(c)
+        if (bearer.isNotEmpty()) con.setRequestProperty("Authorization", "Bearer $bearer")
         con.requestMethod = "POST"
         con.connectTimeout = 15000
         con.readTimeout = 120000
