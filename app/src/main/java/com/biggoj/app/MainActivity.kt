@@ -1,254 +1,314 @@
 package com.biggoj.app
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-private val Ink = Color(0xFF101827)
-private val Violet = Color(0xFF7057E8)
-private val Muted = Color(0xFF8792A5)
-private val Surface = Color(0xFFF5F6FB)
-private const val API_BASE = "https://biggoj-ai.bsl-video-call.workers.dev/v1"
+private const val API = "https://biggoj-ai.bsl-video-call.workers.dev/v1/chat/completions"
+
+private data class Msg(val role: String, val text: String)
+private data class Chat(val id: Long, val msgs: List<Msg>)
+
+private val agents = listOf(
+    "Assistant" to "You are Biggoj, a helpful assistant.",
+    "Coding" to "You are a careful coding assistant.",
+    "Science" to "You are a clear science teacher.",
+    "Backend" to "You are a backend development expert."
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Violet, background = Surface)) {
-                OmApp()
-            }
+            val dark = isSystemInDarkTheme()
+            val scheme = if (dark) darkColorScheme(
+                primary = Color.White, onPrimary = Color.Black, background = Color(0xFF111111),
+                surface = Color(0xFF1B1B1B), surfaceVariant = Color(0xFF2A2A2A)
+            ) else lightColorScheme(
+                primary = Color(0xFF191919), onPrimary = Color.White, background = Color(0xFFEFEFEF),
+                surface = Color.White, surfaceVariant = Color(0xFFF2F2F2)
+            )
+            MaterialTheme(colorScheme = scheme) { BiggojApp() }
         }
     }
 }
 
-private data class ChatLine(val text: String, val fromUser: Boolean)
+private fun load(c: Context): List<Chat> = try {
+    val a = JSONArray(c.getSharedPreferences("biggoj", 0).getString("chats", "[]"))
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        val m = o.getJSONArray("m")
+        Chat(o.getLong("id"), (0 until m.length()).map { Msg(m.getJSONObject(it).getString("r"), m.getJSONObject(it).getString("t")) })
+    }
+} catch (_: Exception) { emptyList() }
+
+private fun save(c: Context, chats: List<Chat>) {
+    val a = JSONArray()
+    chats.forEach { chat ->
+        val m = JSONArray()
+        chat.msgs.forEach { m.put(JSONObject().put("r", it.role).put("t", it.text)) }
+        a.put(JSONObject().put("id", chat.id).put("m", m))
+    }
+    c.getSharedPreferences("biggoj", 0).edit().putString("chats", a.toString()).apply()
+}
+
+private suspend fun ask(system: String, history: List<Msg>): Msg = withContext(Dispatchers.IO) {
+    try {
+        val list = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+        history.filter { it.role != "error" }.takeLast(12).forEach {
+            list.put(JSONObject().put("role", it.role).put("content", it.text))
+        }
+        val con = URL(API).openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.connectTimeout = 15000
+        con.readTimeout = 120000
+        con.doOutput = true
+        con.setRequestProperty("Content-Type", "application/json")
+        con.outputStream.use { it.write(JSONObject().put("model", "opus-agent").put("messages", list).toString().toByteArray()) }
+        val code = con.responseCode
+        if (code !in 200..299) {
+            Msg("error", if (code == 503) "AI model अभी बंद है (503)।" else "Server error: HTTP $code")
+        } else {
+            val body = con.inputStream.bufferedReader().use { it.readText() }
+            Msg("assistant", JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"))
+        }
+    } catch (_: Exception) { Msg("error", "Server से connection नहीं हो पाया।") }
+}
 
 @Composable
-private fun OmApp() {
-    var selected by remember { mutableStateOf("Home") }
-    var prompt by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Backend अभी जोड़ा नहीं गया है") }
-    val messages = remember {
-        mutableStateListOf(
-            ChatLine("नमस्ते! मैं ॐ नमः शिवाय AI हूँ। अभी मेरा अपना Student Model तैयार किया जा रहा है।", false)
-        )
-    }
-    val scope = rememberCoroutineScope()
-
-    Scaffold(
-        containerColor = Surface,
-        bottomBar = {
-            NavigationBar(containerColor = Color.White) {
-                listOf("Home", "Learn", "Create", "Chat").forEach { tab ->
-                    NavigationBarItem(
-                        selected = selected == tab,
-                        onClick = { selected = tab },
-                        icon = {
-                            Icon(
-                                when (tab) {
-                                    "Learn" -> Icons.Default.School
-                                    "Create" -> Icons.Default.AutoAwesome
-                                    "Chat" -> Icons.Default.ChatBubbleOutline
-                                    else -> Icons.Default.Home
-                                },
-                                contentDescription = tab
-                            )
-                        },
-                        label = { Text(tab) }
-                    )
-                }
-            }
-        }
-    ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(44.dp).background(
-                        Brush.linearGradient(listOf(Violet, Color(0xFF29B6A6))), CircleShape
-                    ),
-                    contentAlignment = Alignment.Center
-                ) { Text("ॐ", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("ॐ नमः शिवाय AI", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("PERSONAL SCIENCE INTELLIGENCE", color = Muted, fontSize = 9.sp, letterSpacing = 1.1.sp)
-                }
-                Icon(Icons.Default.AccountCircle, contentDescription = "Account", tint = Violet, modifier = Modifier.size(28.dp))
-            }
-
-            if (selected == "Home") {
-                Card(
-                    shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(containerColor = Ink),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        Modifier.background(Brush.linearGradient(listOf(Ink, Color(0xFF30245D)))).padding(20.dp)
-                    ) {
-                        Text("YOUR PRIVATE AI LAB", color = Color(0xFFBDB2FF), fontSize = 10.sp, letterSpacing = 1.5.sp)
-                        Spacer(Modifier.height(10.dp))
-                        Text("सीखो। समझो।\nनया बनाओ।", color = Color.White, fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        Text("Science • Technology • Creativity", color = Color(0xFFD4D9E8), fontSize = 13.sp)
-                        Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Vision", "Voice", "Video").forEach { label ->
-                                Surface(color = Color.White.copy(alpha = .13f), shape = CircleShape) {
-                                    Text(label, Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = Color.White, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-                Text("तुम आज क्या करना चाहते हो?", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                listOf(
-                    "Learn Science" to "पढ़ो और समझो",
-                    "Create Image" to "वैज्ञानिक चित्र",
-                    "Make Video" to "एनिमेशन और वीडियो",
-                    "Talk to AI" to "आवाज़ और बातचीत"
-                ).chunked(2).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        row.forEach { (title, subtitle) ->
-                            Card(
-                                onClick = { selected = if (title == "Talk to AI") "Chat" else "Learn" },
-                                modifier = Modifier.weight(1f).padding(bottom = 10.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Column(Modifier.padding(15.dp)) {
-                                    Icon(
-                                        when (title) {
-                                            "Create Image" -> Icons.Default.Image
-                                            "Make Video" -> Icons.Default.PlayCircle
-                                            "Talk to AI" -> Icons.Default.Mic
-                                            else -> Icons.Default.Science
-                                        },
-                                        contentDescription = null, tint = Violet, modifier = Modifier.size(25.dp)
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
-                                    Text(subtitle, color = Muted, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text("SYSTEM STATUS", color = Muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
-                Spacer(Modifier.height(7.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).background(Color(0xFFE5A23B), CircleShape))
-                    Spacer(Modifier.width(8.dp))
-                    Text(status, color = Muted, fontSize = 12.sp)
-                }
-            } else if (selected == "Chat") {
-                Text("AI से बातचीत", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Backend जुड़ने के बाद अपना Student Model जवाब देगा।", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(12.dp))
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(messages) { line ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (line.fromUser) Arrangement.End else Arrangement.Start
-                        ) {
-                            Surface(color = if (line.fromUser) Violet else Color.White, shape = RoundedCornerShape(18.dp)) {
-                                Text(line.text, Modifier.widthIn(max = 290.dp).padding(13.dp), color = if (line.fromUser) Color.White else Ink, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-                    OutlinedTextField(
-                        value = prompt, onValueChange = { prompt = it }, modifier = Modifier.weight(1f),
-                        placeholder = { Text("कुछ पूछो…") }, shape = RoundedCornerShape(22.dp), maxLines = 3
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilledIconButton(
-                        onClick = {
-                            val q = prompt.trim()
-                            if (q.isNotEmpty() && !busy) {
-                                messages.add(ChatLine(q, true)); prompt = ""; busy = true
-                                scope.launch {
-                                    val answer = askBackend(q)
-                                    messages.add(ChatLine(answer, false))
-                                    status = if (answer.startsWith("Backend connection")) "Backend connection pending" else "Connected response received"
-                                    busy = false
-                                }
-                            }
-                        }, enabled = !busy
-                    ) { Icon(Icons.Default.Send, contentDescription = "Send") }
-                }
-            } else {
-                Text(if (selected == "Create") "Create Studio" else "Science Learning Lab", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text("यह सेक्शन चरणबद्ध तरीके से जोड़ा जाएगा। पहले native app और APK build तैयार कर रहे हैं।", color = Muted, fontSize = 14.sp)
-                Spacer(Modifier.height(14.dp))
-                listOf("Physics & Space", "Electronics & Robotics", "Biology & Chemistry", "Image understanding", "Voice lessons", "Video explanations", "Image & video creation").forEach { item ->
-                    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Violet)
-                            Spacer(Modifier.width(12.dp)); Text(item, color = Ink, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-        }
+private fun RoundButton(icon: ImageVector, label: String, color: Color = MaterialTheme.colorScheme.surface,
+                        tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = color, modifier = Modifier.size(42.dp)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint) }
     }
 }
 
-private suspend fun askBackend(prompt: String): String = withContext(Dispatchers.IO) {
-    try {
-        val connection = (URL("$API_BASE/chat/completions").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 12000; readTimeout = 20000; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
+@Composable
+private fun BiggojApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val chats = remember { mutableStateListOf<Chat>().apply { addAll(load(context)) } }
+    var current by remember { mutableStateOf(System.currentTimeMillis()) }
+    var tab by remember { mutableStateOf("Chat") }
+    var input by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf<String?>(null) }
+    var agent by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var speakNext by remember { mutableStateOf(false) }
+    var voiceMode by remember { mutableStateOf(false) }
+    val tts = remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(Unit) {
+        tts.value = TextToSpeech(context) {}
+        onDispose { tts.value?.shutdown() }
+    }
+
+    fun add(id: Long, msg: Msg) {
+        val i = chats.indexOfFirst { it.id == id }
+        if (i >= 0) chats[i] = chats[i].copy(msgs = chats[i].msgs + msg) else chats.add(0, Chat(id, listOf(msg)))
+        save(context, chats)
+    }
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty() || busy) return
+        val id = current
+        val speak = speakNext
+        speakNext = false
+        input = ""
+        busy = true
+        add(id, Msg("user", text))
+        scope.launch {
+            val reply = ask(agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty())
+            if (chats.any { it.id == id }) add(id, reply)
+            if (speak) tts.value?.speak(reply.text, TextToSpeech.QUEUE_FLUSH, null, "reply")
+            busy = false
         }
-        val body = JSONObject().put("model", "opus-agent").put(
-            "messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
-        ).toString()
-        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        connection.disconnect()
-        if (code in 200..299) {
-            val json = JSONObject(response)
-            json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
-                ?: "Server से जवाब का format समझ नहीं आया।"
-        } else {
-            "Backend connection: HTTP $code. अपना Student Model backend अभी deploy/configure नहीं हुआ है।"
+    }
+    fun newChat() { current = System.currentTimeMillis(); input = ""; query = null; tab = "Chat" }
+
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (heard != null) {
+            input = heard
+            if (voiceMode) { speakNext = true; send() }
         }
-    } catch (_: Exception) {
-        "Backend connection pending. अभी सर्वर उपलब्ध नहीं है; backend जुड़ने पर यहीं से chat चलेगी।"
+    }
+    fun listen(voice: Boolean) {
+        voiceMode = voice
+        tts.value?.stop()
+        try {
+            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        } catch (_: Exception) { input = "इस फ़ोन पर speech recognition उपलब्ध नहीं है" }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val text = try {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { r ->
+                    val buf = CharArray(4000)
+                    val n = r.read(buf)
+                    if (n > 0) String(buf, 0, n) else ""
+                }.orEmpty()
+            } catch (_: Exception) { "" }
+            input = (input + "\n" + text).trim()
+        }
+    }
+
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet {
+            Text("Biggoj", Modifier.padding(24.dp), fontSize = 22.sp)
+            listOf("Chat", "History", "Agents", "Settings").forEach { name ->
+                NavigationDrawerItem(label = { Text(name) }, selected = tab == name,
+                    onClick = { tab = name; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+        }
+    }) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(Icons.Rounded.Menu, "Menu") { scope.launch { drawer.open() } }
+                Spacer(Modifier.weight(1f))
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+                    Row {
+                        RoundButton(Icons.Rounded.Search, "Search") { tab = "Chat"; query = if (query == null) "" else null }
+                        RoundButton(Icons.Rounded.EditNote, "New chat") { newChat() }
+                        Box {
+                            RoundButton(Icons.Rounded.MoreHoriz, "More") { menu = true }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("Delete this chat") }, onClick = {
+                                    chats.removeAll { it.id == current }; save(context, chats); newChat(); menu = false
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            Surface(Modifier.fillMaxWidth().weight(1f), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
+                        when (tab) {
+                            "History" -> LazyColumn {
+                                if (chats.isEmpty()) item { Text("अभी कोई chat नहीं है") }
+                                items(chats) { chat ->
+                                    ListItem(
+                                        headlineContent = { Text(chat.msgs.firstOrNull()?.text.orEmpty(), maxLines = 1) },
+                                        trailingContent = {
+                                            IconButton({ chats.remove(chat); save(context, chats) }) { Icon(Icons.Rounded.Delete, "Delete") }
+                                        },
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                        leadingContent = {
+                                            IconButton({ current = chat.id; tab = "Chat" }) { Icon(Icons.Rounded.Forum, "Open") }
+                                        }
+                                    )
+                                }
+                            }
+                            "Agents" -> Column {
+                                agents.forEachIndexed { i, a ->
+                                    FilterChip(selected = agent == i, onClick = { agent = i; tab = "Chat" }, label = { Text(a.first) })
+                                }
+                            }
+                            "Settings" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Theme फ़ोन की setting के हिसाब से बदलती है।")
+                                Button({ chats.clear(); save(context, chats); newChat() }) { Text("सारी chat history मिटाएँ") }
+                            }
+                            else -> {
+                                val all = chats.firstOrNull { it.id == current }?.msgs.orEmpty()
+                                val shown = all.filter { query.isNullOrBlank() || it.text.contains(query!!, true) }
+                                val state = rememberLazyListState()
+                                LaunchedEffect(all.size) { if (shown.isNotEmpty()) state.animateScrollToItem(shown.lastIndex) }
+                                Column {
+                                    if (query != null) OutlinedTextField(query!!, { query = it }, Modifier.fillMaxWidth(),
+                                        placeholder = { Text("Search") }, singleLine = true)
+                                    SelectionContainer(Modifier.weight(1f)) {
+                                        LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            items(shown) { m ->
+                                                Box(Modifier.fillMaxWidth(), contentAlignment = if (m.role == "user") Alignment.CenterEnd else Alignment.CenterStart) {
+                                                    Surface(shape = RoundedCornerShape(20.dp),
+                                                        color = if (m.role == "user") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent) {
+                                                        Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
+                    if (tab == "Chat") Surface(Modifier.fillMaxWidth().padding(horizontal = 15.dp), shape = RoundedCornerShape(32.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 2.dp) {
+                        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RoundButton(Icons.Rounded.Add, "Attach text file", MaterialTheme.colorScheme.surfaceVariant) { picker.launch("text/*") }
+                            BasicTextField(input, { input = it }, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 4,
+                                textStyle = TextStyle(fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                decorationBox = { field ->
+                                    if (input.isEmpty()) Text("Ask", fontSize = 18.sp, color = Color.Gray)
+                                    field()
+                                })
+                            RoundButton(Icons.Rounded.Mic, "Microphone", MaterialTheme.colorScheme.surfaceVariant) { listen(false) }
+                            Spacer(Modifier.width(8.dp))
+                            RoundButton(if (input.isBlank()) Icons.Rounded.GraphicEq else Icons.Rounded.ArrowUpward,
+                                if (input.isBlank()) "Voice" else "Send",
+                                MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) {
+                                if (input.isBlank()) listen(true) else send()
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf("Chat" to Icons.Rounded.Forum, "History" to Icons.Rounded.History,
+                            "Agents" to Icons.Rounded.SmartToy, "Settings" to Icons.Rounded.Settings).forEach { (name, icon) ->
+                            Surface(onClick = { tab = name }, shape = CircleShape,
+                                color = if (tab == name) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent) {
+                                Column(Modifier.width(72.dp).padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(icon, name)
+                                    Text(name, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
