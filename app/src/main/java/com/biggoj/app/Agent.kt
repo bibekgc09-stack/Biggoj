@@ -1,0 +1,124 @@
+package com.biggoj.app
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+class McpClient(private val url: String, private val key: String) {
+    private var session: String? = null
+    private var nextId = 1
+
+    private fun post(body: JSONObject): String {
+        require(url.startsWith("https://")) { "https URL चाहिए" }
+        val con = URL(url).openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.connectTimeout = 15000
+        con.readTimeout = 120000
+        con.doOutput = true
+        con.setRequestProperty("Content-Type", "application/json")
+        con.setRequestProperty("Accept", "application/json, text/event-stream")
+        if (key.isNotBlank()) con.setRequestProperty("Authorization", "Bearer $key")
+        session?.let { con.setRequestProperty("Mcp-Session-Id", it) }
+        con.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (con.responseCode !in 200..299) error("MCP HTTP ${con.responseCode}")
+        con.getHeaderField("Mcp-Session-Id")?.let { session = it }
+        if (!body.has("id")) return ""
+        val reader = con.inputStream.bufferedReader()
+        val first = generateSequence { reader.readLine() }
+            .firstOrNull { it.startsWith("{") || (it.startsWith("data:") && it.contains("\"id\"")) }.orEmpty()
+        val text = if (first.startsWith("{")) first + reader.readText() else first.removePrefix("data:")
+        con.disconnect()
+        return text
+    }
+
+    private fun rpc(method: String, params: JSONObject? = null): JSONObject {
+        val body = JSONObject().put("jsonrpc", "2.0").put("method", method).put("id", nextId++)
+        if (params != null) body.put("params", params)
+        val json = JSONObject(post(body))
+        json.optJSONObject("error")?.let { error(it.optString("message")) }
+        return json.getJSONObject("result")
+    }
+
+    fun connect() {
+        rpc("initialize", JSONObject().put("protocolVersion", "2025-06-18").put("capabilities", JSONObject())
+            .put("clientInfo", JSONObject().put("name", "Biggoj").put("version", "1.0")))
+        post(JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized"))
+    }
+
+    fun tools(): JSONArray = rpc("tools/list").getJSONArray("tools")
+
+    fun call(name: String, args: JSONObject): String =
+        rpc("tools/call", JSONObject().put("name", name).put("arguments", args)).toString()
+}
+
+private fun slim(value: Any, depth: Int): Any = when (value) {
+    is JSONObject -> JSONObject().also { out ->
+        value.keys().forEach { k ->
+            if (k == "description" && value.get(k) is String) {
+                if (depth < 3) out.put(k, value.getString(k).take(200))
+            } else if (k != "examples") out.put(k, slim(value.get(k), depth + 1))
+        }
+    }
+    is JSONArray -> JSONArray().also { out -> for (i in 0 until value.length()) out.put(slim(value.get(i), depth + 1)) }
+    else -> value
+}
+
+suspend fun agentRun(
+    c: Context,
+    endpoint: String,
+    bearer: String,
+    model: String,
+    messages: JSONArray,
+    approve: suspend (String, String) -> Boolean
+): Pair<String, String> = withContext(Dispatchers.IO) {
+    val prefs = c.getSharedPreferences("biggoj", 0)
+    val mcp = McpClient(prefs.getString("mcpUrl", "").orEmpty(), prefs.getString("mcpKey", "").orEmpty())
+    mcp.connect()
+    val list = mcp.tools()
+    val tools = JSONArray()
+    val allowed = mutableSetOf<String>()
+    for (i in 0 until list.length()) {
+        val t = list.getJSONObject(i)
+        val name = t.getString("name")
+        if (listOf("BASH", "WORKBENCH", "PROXY").any { name.contains(it, true) }) continue
+        allowed.add(name)
+        tools.put(JSONObject().put("type", "function").put("function", JSONObject()
+            .put("name", name)
+            .put("description", t.optString("description").take(600))
+            .put("parameters", slim(t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"), 0))))
+    }
+    repeat(8) {
+        val con = URL(endpoint).openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.connectTimeout = 15000
+        con.readTimeout = 120000
+        con.doOutput = true
+        con.setRequestProperty("Content-Type", "application/json")
+        if (bearer.isNotEmpty()) con.setRequestProperty("Authorization", "Bearer $bearer")
+        con.outputStream.use { it.write(JSONObject().put("model", model).put("messages", messages).put("tools", tools).toString().toByteArray()) }
+        if (con.responseCode !in 200..299) error("AI HTTP ${con.responseCode}")
+        val json = JSONObject(con.inputStream.bufferedReader().use { r -> r.readText() })
+        val msg = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+        val calls = msg.optJSONArray("tool_calls")
+        if (calls == null || calls.length() == 0) {
+            return@withContext msg.optString("content") to json.optString("model")
+        }
+        messages.put(msg)
+        for (i in 0 until calls.length()) {
+            val call = calls.getJSONObject(i)
+            val fn = call.getJSONObject("function")
+            val name = fn.getString("name")
+            val args = fn.optString("arguments", "{}")
+            val readOnly = name.endsWith("SEARCH_TOOLS") || name.endsWith("GET_TOOL_SCHEMAS")
+            val result = if (name !in allowed) "Tool not allowed"
+            else if (!readOnly && !approve(name, args)) "User denied this action"
+            else try { mcp.call(name, JSONObject(args.ifBlank { "{}" })) } catch (e: Exception) { "Tool error: ${e.message}" }
+            messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", result.take(7000)))
+        }
+    }
+    "काम 8 steps में पूरा नहीं हुआ। छोटा काम देकर फिर कोशिश करें।" to model
+}

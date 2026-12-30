@@ -19,33 +19,9 @@ import java.net.URL
 
 private suspend fun mcpTools(url: String, key: String): String = withContext(Dispatchers.IO) {
     try {
-        require(url.startsWith("https://"))
-        var session: String? = null
-        fun post(body: JSONObject): String {
-            val con = URL(url).openConnection() as HttpURLConnection
-            con.requestMethod = "POST"
-            con.connectTimeout = 15000
-            con.readTimeout = 30000
-            con.doOutput = true
-            con.setRequestProperty("Content-Type", "application/json")
-            con.setRequestProperty("Accept", "application/json, text/event-stream")
-            if (key.isNotBlank()) con.setRequestProperty("Authorization", "Bearer $key")
-            session?.let { con.setRequestProperty("Mcp-Session-Id", it) }
-            con.outputStream.use { it.write(body.toString().toByteArray()) }
-            if (con.responseCode !in 200..299) error("HTTP ${con.responseCode}")
-            con.getHeaderField("Mcp-Session-Id")?.let { session = it }
-            if (!body.has("id")) return ""
-            val reader = con.inputStream.bufferedReader()
-            val first = generateSequence { reader.readLine() }.firstOrNull { it.startsWith("{") || (it.startsWith("data:") && it.contains("\"id\"")) }.orEmpty()
-            val text = if (first.startsWith("{")) first + reader.readText() else first.removePrefix("data:")
-            con.disconnect()
-            return text
-        }
-        fun rpc(method: String) = JSONObject().put("jsonrpc", "2.0").put("method", method)
-        post(rpc("initialize").put("id", 1).put("params", JSONObject().put("protocolVersion", "2025-06-18")
-            .put("capabilities", JSONObject()).put("clientInfo", JSONObject().put("name", "Biggoj").put("version", "1.0"))))
-        post(rpc("notifications/initialized"))
-        val tools = JSONObject(post(rpc("tools/list").put("id", 2))).getJSONObject("result").getJSONArray("tools")
+        val mcp = McpClient(url, key)
+        mcp.connect()
+        val tools = mcp.tools()
         "जुड़ गया। ${tools.length()} tools:\n" + (0 until tools.length()).joinToString("\n") { "• " + tools.getJSONObject(it).getString("name") }
     } catch (e: Exception) { "MCP से connection नहीं हुआ: ${e.message}" }
 }
@@ -61,7 +37,7 @@ fun SettingsScreen(onClear: () -> Unit) {
     var mcpUrl by remember { mutableStateOf(prefs.getString("mcpUrl", "").orEmpty()) }
     var mcpKey by remember { mutableStateOf(prefs.getString("mcpKey", "").orEmpty()) }
     var apiStatus by remember { mutableStateOf("ख़ाली छोड़ें तो Biggoj server इस्तेमाल होगा") }
-    var mcpStatus by remember { mutableStateOf("अभी सिर्फ़ tools की सूची। AI इन्हें अभी नहीं चलाता।") }
+    var mcpStatus by remember { mutableStateOf("जुड़ने के बाद AI chat में इन tools को इस्तेमाल करेगा") }
 
     @Composable
     fun field(value: String, label: String, secret: Boolean = false, change: (String) -> Unit) =
@@ -91,6 +67,11 @@ fun SettingsScreen(onClear: () -> Unit) {
             mcpStatus = "जुड़ रहा है…"
             scope.launch { mcpStatus = mcpTools(mcpUrl, mcpKey) }
         }) { Text("जोड़ें और test करें") }
+        var useTools by remember { mutableStateOf(prefs.getBoolean("useTools", true)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Switch(useTools, { useTools = it; prefs.edit().putBoolean("useTools", it).apply() })
+            Text("AI को tools इस्तेमाल करने दें")
+        }
         Text(mcpStatus)
         HorizontalDivider()
         OutlinedButton(onClear) { Text("सारी chat history मिटाएँ") }
