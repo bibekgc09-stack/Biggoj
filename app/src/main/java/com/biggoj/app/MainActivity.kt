@@ -82,8 +82,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        Approvals.foreground = true
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !getSharedPreferences("biggoj", 0).getBoolean("askedNotify", false)) {
+            getSharedPreferences("biggoj", 0).edit().putBoolean("askedNotify", true).apply()
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        Approvals.foreground = false
         android.webkit.CookieManager.getInstance().flush()
     }
 }
@@ -164,6 +176,7 @@ private fun BiggojApp() {
     var query by remember { mutableStateOf<String?>(null) }
     var agent by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var approval by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
     var model by remember { mutableStateOf(context.getSharedPreferences("biggoj", 0).getString("model", "").orEmpty()) }
     var menu by remember { mutableStateOf(false) }
@@ -191,12 +204,23 @@ private fun BiggojApp() {
         BrowserSession.pendingChat = id
         BrowserSession.steps.clear()
         add(id, Msg("user", text))
-        scope.launch {
+        job = scope.launch {
             val reply = ask(context, agents[agent].second, chats.firstOrNull { it.id == id }?.msgs.orEmpty(), page) { name, args ->
                 val answer = CompletableDeferred<Boolean>()
-                withContext(Dispatchers.Main) { approval = "$name\n\n${args.take(1500)}" to answer }
-                answer.await()
+                val detail = "$name\n\n${args.take(1500)}"
+                withContext(Dispatchers.Main) {
+                    Approvals.id++
+                    Approvals.pending = answer
+                    approval = detail to answer
+                    if (!Approvals.foreground) Notify.approval(context, detail)
+                }
+                try { answer.await() } finally {
+                    Approvals.pending = null
+                    Notify.clearApproval(context)
+                    scope.launch { if (approval?.second === answer) approval = null }
+                }
             }
+            if (!Approvals.foreground) Notify.done(context, reply.text)
             if (chats.any { it.id == id }) add(id, reply)
             if (reply.model.isNotEmpty()) {
                 model = modelName(reply.model)
@@ -324,7 +348,22 @@ private fun BiggojApp() {
                                                     }
                                                 }
                                             }
+                                            if (BrowserSession.steps.isNotEmpty() && BrowserSession.pendingChat == current) item { ActivityBlock(busy) }
                                             if (BrowserSession.url.isNotEmpty() && BrowserSession.chatId == current) item { BrowserCard() }
+                                            if (busy) item {
+                                                OutlinedButton({ job?.cancel(); approval?.second?.complete(false); approval = null; busy = false }) { Text("■ रोकें") }
+                                            }
+                                            val last = shown.lastOrNull()
+                                            if (!busy && last?.role == "assistant") item {
+                                                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TextButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(last.text)) }) { Text("Copy") }
+                                                    TextButton({
+                                                        shown.lastOrNull { it.role == "user" }?.let { input = it.text; send() }
+                                                    }) { Text("दोबारा") }
+                                                    TextButton({ tts.value?.speak(last.text, TextToSpeech.QUEUE_FLUSH, null, "reply") }) { Text("सुनें") }
+                                                }
+                                            }
                                         }
                                     }
                                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
