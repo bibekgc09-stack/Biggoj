@@ -312,6 +312,21 @@ object BrowserSession {
 }
 
 @Composable
+fun ActivityBlock(running: Boolean) {
+    var open by remember { mutableStateOf<Boolean?>(null) }
+    val expanded = open ?: running
+    val steps = BrowserSession.steps
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), tonalElevation = 1.dp) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text((if (running) "काम चल रहा है" else "काम के steps") + "  ·  ${steps.size}  " + if (expanded) "⌃" else "⌄",
+                Modifier.fillMaxWidth().clickable { open = !expanded }, style = MaterialTheme.typography.labelLarge)
+            if (expanded) steps.forEach { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis) }
+            if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
 fun BrowserCard() {
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(BrowserSession.fullScreen) {
@@ -319,12 +334,6 @@ fun BrowserCard() {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val steps = BrowserSession.steps
-        if (steps.isNotEmpty()) {
-            Text("Browsing  ${steps.size} steps " + if (expanded) "⌃" else "⌄",
-                Modifier.clickable { expanded = !expanded }.padding(vertical = 4.dp),
-                style = MaterialTheme.typography.labelLarge)
-            if (expanded) steps.forEachIndexed { i, s -> Text("${i + 1}. $s", style = MaterialTheme.typography.bodySmall) }
-        }
         Surface(Modifier.fillMaxWidth().clickable { BrowserSession.fullScreen = true },
             shape = RoundedCornerShape(14.dp), tonalElevation = 3.dp) {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -338,7 +347,7 @@ fun BrowserCard() {
                 }
                 Column(Modifier.weight(1f)) {
                     Text(BrowserSession.title.ifEmpty { BrowserSession.host() }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (BrowserSession.loading) "Page खुल रहा है…" else steps.lastOrNull() ?: BrowserSession.host(),
+                    Text(if (BrowserSession.loading) "Page खुल रहा है…" else steps.lastOrNull()?.substringBefore('\n') ?: BrowserSession.host(),
                         maxLines = 1, style = MaterialTheme.typography.bodySmall)
                 }
                 Text("Open >", color = MaterialTheme.colorScheme.primary)
