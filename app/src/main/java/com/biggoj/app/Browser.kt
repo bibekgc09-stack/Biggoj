@@ -343,8 +343,15 @@ fun ActivityBlock(running: Boolean) {
     val steps = BrowserSession.steps
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), tonalElevation = 1.dp) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text((if (running) "काम चल रहा है" else "काम के steps") + "  ·  ${steps.size}  " + if (expanded) "⌃" else "⌄",
-                Modifier.fillMaxWidth().clickable { open = !expanded }, style = MaterialTheme.typography.labelLarge)
+            val done = listOfNotNull(
+                "Searched the web".takeIf { steps.any { it.startsWith("🔎") } },
+                "read a page".takeIf { steps.any { it.startsWith("📄") } },
+                "used the browser".takeIf { steps.any { it.startsWith("Page") } }
+            ).joinToString(", ").replaceFirstChar { it.uppercase() }
+            val heading = if (running) "काम चल रहा है" else done.ifEmpty { "काम के steps" }
+            Text("✦ $heading  ·  ${steps.size}  " + if (expanded) "⌃" else "⌄",
+                Modifier.fillMaxWidth().clickable { open = !expanded }, style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary)
             if (expanded) steps.forEach { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis) }
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
