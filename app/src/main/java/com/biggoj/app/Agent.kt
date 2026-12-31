@@ -1,6 +1,7 @@
 package com.biggoj.app
 
 import android.content.Context
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -93,6 +94,8 @@ suspend fun agentRun(
     }
     BrowserSession.tools().forEach { tools.put(it) }
     repeat(12) {
+        ensureActive()
+        val started = System.currentTimeMillis()
         val con = URL(endpoint).openConnection() as HttpURLConnection
         con.requestMethod = "POST"
         con.connectTimeout = 15000
@@ -105,16 +108,23 @@ suspend fun agentRun(
         val json = JSONObject(con.inputStream.bufferedReader().use { r -> r.readText() })
         val msg = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
         val calls = msg.optJSONArray("tool_calls")
+        val thought = msg.optString("reasoning_content", msg.optString("reasoning", "")).take(400)
+        val seconds = String.format("%.1f", (System.currentTimeMillis() - started) / 1000.0)
+        val tokens = json.optJSONObject("usage")?.optInt("total_tokens") ?: 0
+        BrowserSession.steps.add("💭 सोचा ${seconds}s" + (if (tokens > 0) " · $tokens tokens" else "") +
+            (if (thought.isNotBlank() && thought != "null") "\n$thought" else ""))
         if (calls == null || calls.length() == 0) {
             return@withContext msg.optString("content") to json.optString("model")
         }
         messages.put(msg)
         for (i in 0 until calls.length()) {
+            ensureActive()
             val call = calls.getJSONObject(i)
             val fn = call.getJSONObject("function")
             val name = fn.getString("name")
             val args = fn.optString("arguments", "{}")
             val readOnly = name.endsWith("SEARCH_TOOLS") || name.endsWith("GET_TOOL_SCHEMAS")
+            if (!name.startsWith("browser_")) BrowserSession.steps.add("🔧 $name")
             val result = if (name.startsWith("browser_")) try {
                 BrowserSession.run(c, name, JSONObject(args.ifBlank { "{}" }), approve)
             } catch (e: Exception) { "Tool error: ${e.message}" }
