@@ -92,6 +92,7 @@ suspend fun agentRun(
             .put("description", t.optString("description").take(600))
             .put("parameters", slim(t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"), 0))))
     }
+    WebTools.tools().forEach { tools.put(it) }
     BrowserSession.tools().forEach { tools.put(it) }
     repeat(12) {
         ensureActive()
@@ -124,8 +125,17 @@ suspend fun agentRun(
             val name = fn.getString("name")
             val args = fn.optString("arguments", "{}")
             val readOnly = name.endsWith("SEARCH_TOOLS") || name.endsWith("GET_TOOL_SCHEMAS")
-            if (!name.startsWith("browser_")) BrowserSession.steps.add("🔧 $name")
-            val result = if (name.startsWith("browser_")) try {
+            val web = name == "web_search" || name == "read_page"
+            if (!web && !name.startsWith("browser_")) BrowserSession.steps.add("🔧 $name")
+            val result = if (web) try {
+                val input = JSONObject(args.ifBlank { "{}" })
+                val value = input.optString(if (name == "web_search") "query" else "url")
+                val risky = BrowserSession.used || (name == "read_page" && value.contains("?"))
+                if (risky && !approve(name, value)) "User denied this action"
+                else if (name == "web_search") { BrowserSession.steps.add("🔎 Searched the web: $value"); WebTools.search(value) }
+                else { BrowserSession.steps.add("📄 Read a page: $value"); WebTools.read(value) }
+            } catch (e: Exception) { "Tool error: ${e.message}" }
+            else if (name.startsWith("browser_")) try {
                 BrowserSession.run(c, name, JSONObject(args.ifBlank { "{}" }), approve)
             } catch (e: Exception) { "Tool error: ${e.message}" }
             else if (name !in allowed) "Tool not allowed"
