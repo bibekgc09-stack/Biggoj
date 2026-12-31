@@ -17,6 +17,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,6 +58,26 @@ object BrowserSession {
     var loading by mutableStateOf(false)
     var fullScreen by mutableStateOf(false)
     var used by mutableStateOf(false)
+    val steps = mutableStateListOf<String>()
+    var pendingChat = 0L
+
+    fun saved(context: Context, key: String): List<String> {
+        val a = JSONArray(context.getSharedPreferences("biggoj_browser", 0).getString(key, "[]"))
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    fun remember(context: Context, key: String, value: String) {
+        if (!value.startsWith("http")) return
+        val list = listOf(value) + saved(context, key).filter { it != value }
+        context.getSharedPreferences("biggoj_browser", 0).edit().putString(key, JSONArray(list.take(50)).toString()).apply()
+    }
+
+    fun close() {
+        closePopup()
+        view?.loadUrl("about:blank")
+        url = ""; title = ""; preview = null; fullScreen = false; allowedHost = ""
+        steps.clear()
+    }
     /** login popup; cookies मुख्य WebView वाली ही रहती हैं। */
     var popup by mutableStateOf<WebView?>(null)
 
@@ -128,6 +152,7 @@ object BrowserSession {
                 loading = false
                 url = u
                 title = v.title.orEmpty()
+                if (u == "about:blank") url = "" else remember(v.context, "history", u)
                 CookieManager.getInstance().flush()
             }
             override fun doUpdateVisitedHistory(v: WebView, u: String, reload: Boolean) { url = u }
@@ -226,10 +251,20 @@ object BrowserSession {
 
     suspend fun run(context: Context, name: String, args: JSONObject, approve: suspend (String, String) -> Boolean): String {
         used = true
+        chatId = pendingChat
+        steps.add(when (name) {
+            "browser_open" -> "Page खोला"
+            "browser_read_page" -> "Page पढ़ा"
+            "browser_click" -> "Click किया"
+            "browser_type" -> "Text लिखा"
+            else -> "Scroll किया"
+        })
         if (name == "browser_open") {
             val target = args.optString("url")
             if (!target.startsWith("https://")) return "Only https URLs are allowed"
-            if (!approve(name, target)) return "User denied this action"
+            val next = Uri.parse(target)
+            val trusted = allowedHost.isNotEmpty() && next.host == allowedHost && next.query == null
+            if (!trusted && !approve(name, target)) return "User denied this action"
             withContext(Dispatchers.Main) { load(context, target) }
             settle()
             allowedHost = host()
@@ -278,20 +313,35 @@ object BrowserSession {
 
 @Composable
 fun BrowserCard() {
+    var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(BrowserSession.fullScreen) {
         while (!BrowserSession.fullScreen) { BrowserSession.capture(); delay(1500) }
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BrowserSession.preview?.let {
-                Image(it.asImageBitmap(), "Live preview", Modifier.fillMaxWidth().height(160.dp), contentScale = ContentScale.Crop)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("● Live  " + BrowserSession.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(BrowserSession.url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val steps = BrowserSession.steps
+        if (steps.isNotEmpty()) {
+            Text("Browsing  ${steps.size} steps " + if (expanded) "⌃" else "⌄",
+                Modifier.clickable { expanded = !expanded }.padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge)
+            if (expanded) steps.forEachIndexed { i, s -> Text("${i + 1}. $s", style = MaterialTheme.typography.bodySmall) }
+        }
+        Surface(Modifier.fillMaxWidth().clickable { BrowserSession.fullScreen = true },
+            shape = RoundedCornerShape(14.dp), tonalElevation = 3.dp) {
+            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(76.dp, 56.dp), contentAlignment = Alignment.BottomStart) {
+                    BrowserSession.preview?.let {
+                        Image(it.asImageBitmap(), "Live preview", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                    Surface(color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(6.dp)) {
+                        Text("● Live", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    }
                 }
-                TextButton({ BrowserSession.fullScreen = true }) { Text("Open >") }
+                Column(Modifier.weight(1f)) {
+                    Text(BrowserSession.title.ifEmpty { BrowserSession.host() }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (BrowserSession.loading) "Page खुल रहा है…" else steps.lastOrNull() ?: BrowserSession.host(),
+                        maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Open >", color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -299,23 +349,19 @@ fun BrowserCard() {
 
 @Composable
 fun BrowserScreen(onAiWork: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var address by remember { mutableStateOf(BrowserSession.url) }
+    var editing by remember { mutableStateOf(BrowserSession.url.isEmpty()) }
     var menu by remember { mutableStateOf(false) }
+    var listKey by remember { mutableStateOf("") }
     LaunchedEffect(BrowserSession.url) { address = BrowserSession.url }
     BackHandler {
         val p = BrowserSession.popup
-        when {
-            p == null -> BrowserSession.fullScreen = false
-            p.canGoBack() -> p.goBack()
-            else -> BrowserSession.closePopup()
-        }
+        if (p != null) { if (p.canGoBack()) p.goBack() else BrowserSession.closePopup() }
+        else BrowserSession.fullScreen = false
     }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ BrowserSession.fullScreen = false }) { Icon(Icons.Rounded.Close, "Close") }
-                Text(BrowserSession.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
             if (BrowserSession.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.weight(1f).fillMaxWidth()) {
                 val popup = BrowserSession.popup
@@ -333,23 +379,48 @@ fun BrowserScreen(onAiWork: () -> Unit) {
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ BrowserSession.back() }) { Icon(Icons.Rounded.ChevronLeft, "Back") }
-                IconButton({ BrowserSession.forward() }) { Icon(Icons.Rounded.ChevronRight, "Forward") }
-                val context = androidx.compose.ui.platform.LocalContext.current
-                OutlinedTextField(address, { address = it }, Modifier.weight(1f), singleLine = true,
-                    placeholder = { Text("URL या search") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { BrowserSession.load(context, address) }))
+                if (editing) {
+                    OutlinedTextField(address, { address = it }, Modifier.weight(1f), singleLine = true,
+                        placeholder = { Text("URL या search") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { editing = false; BrowserSession.load(context, address) }))
+                } else {
+                    Surface(Modifier.weight(1f).clickable { editing = true }, shape = RoundedCornerShape(24.dp), tonalElevation = 3.dp) {
+                        Text(BrowserSession.host(), Modifier.padding(12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                }
                 IconButton({ BrowserSession.reload() }) { Icon(Icons.Rounded.Refresh, "Refresh") }
                 Box {
                     IconButton({ menu = true }) { Icon(Icons.Rounded.MoreHoriz, "More") }
                     DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("Let AI work on this page") }, enabled = BrowserSession.url.isNotEmpty(),
-                            onClick = { menu = false; onAiWork() })
+                        fun item(label: String, action: () -> Unit) = @Composable {
+                            DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
+                        }
+                        item("Add bookmark") { BrowserSession.remember(context, "bookmarks", BrowserSession.url) }()
+                        item("Bookmarks") { listKey = "bookmarks" }()
+                        item("History") { listKey = "history" }()
+                        item("✦ Let AI work on this page") { if (BrowserSession.url.isNotEmpty()) onAiWork() }()
+                        item("Chat पर वापस") { BrowserSession.fullScreen = false }()
+                        item("✕ Close browser") { BrowserSession.close() }()
                     }
                 }
             }
         }
+    }
+    if (listKey.isNotEmpty()) {
+        val entries = BrowserSession.saved(context, listKey)
+        AlertDialog(onDismissRequest = { listKey = "" },
+            title = { Text(if (listKey == "history") "History" else "Bookmarks") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(entries) { u ->
+                        Text(u, Modifier.fillMaxWidth().clickable { listKey = ""; editing = false; BrowserSession.load(context, u) }.padding(vertical = 8.dp), maxLines = 2)
+                    }
+                }
+            },
+            confirmButton = { TextButton({ listKey = "" }) { Text("बंद करें") } })
     }
 }
