@@ -110,6 +110,7 @@ object BrowserSession {
     private fun openPopup(context: Context, result: Message) {
         closePopup()
         val child = WebView(context)
+        child.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         child.settings.javaScriptEnabled = true
         child.settings.domStorageEnabled = true
         child.settings.allowFileAccess = false
@@ -143,6 +144,7 @@ object BrowserSession {
         val w = MutableContextWrapper(activity)
         wrapper = w
         val web = WebView(w)
+        web.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = false
