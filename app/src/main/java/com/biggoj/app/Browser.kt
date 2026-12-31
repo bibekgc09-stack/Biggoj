@@ -7,9 +7,11 @@ import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -52,6 +54,38 @@ object BrowserSession {
     var loading by mutableStateOf(false)
     var fullScreen by mutableStateOf(false)
     var used by mutableStateOf(false)
+    /** login popup; cookies मुख्य WebView वाली ही रहती हैं। */
+    var popup by mutableStateOf<WebView?>(null)
+
+    fun closePopup() {
+        val p = popup ?: return
+        popup = null
+        (p.parent as? ViewGroup)?.removeView(p)
+        p.destroy()
+        CookieManager.getInstance().flush()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openPopup(context: Context, result: Message) {
+        closePopup()
+        val child = WebView(context)
+        child.settings.javaScriptEnabled = true
+        child.settings.domStorageEnabled = true
+        child.settings.allowFileAccess = false
+        child.settings.allowContentAccess = false
+        CookieManager.getInstance().setAcceptThirdPartyCookies(child, true)
+        child.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
+                request.url.scheme != "https" && request.url.scheme != "http"
+            override fun onPageFinished(v: WebView, u: String) { CookieManager.getInstance().flush() }
+        }
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) { closePopup() }
+        }
+        popup = child
+        (result.obj as WebView.WebViewTransport).webView = child
+        result.sendToTarget()
+    }
     var chatId by mutableStateOf(0L)
     var preview by mutableStateOf<Bitmap?>(null)
     /** वह host जिसे पढ़ने की अनुमति user दे चुका है। */
@@ -72,6 +106,18 @@ object BrowserSession {
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = false
         web.settings.allowContentAccess = false
+        web.settings.setSupportMultipleWindows(true)
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
+        web.settings.builtInZoomControls = true
+        web.settings.displayZoomControls = false
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                if (!isUserGesture) return false
+                openPopup(w, resultMsg)
+                return true
+            }
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
@@ -256,7 +302,14 @@ fun BrowserScreen(onAiWork: () -> Unit) {
     var address by remember { mutableStateOf(BrowserSession.url) }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(BrowserSession.url) { address = BrowserSession.url }
-    BackHandler { BrowserSession.fullScreen = false }
+    BackHandler {
+        val p = BrowserSession.popup
+        when {
+            p == null -> BrowserSession.fullScreen = false
+            p.canGoBack() -> p.goBack()
+            else -> BrowserSession.closePopup()
+        }
+    }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -264,11 +317,22 @@ fun BrowserScreen(onAiWork: () -> Unit) {
                 Text(BrowserSession.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (BrowserSession.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            AndroidView(
-                factory = { ctx -> BrowserSession.webView(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                onRelease = { (it.parent as? ViewGroup)?.removeView(it) }
-            )
+            Column(Modifier.weight(1f).fillMaxWidth()) {
+                val popup = BrowserSession.popup
+                if (popup != null) {
+                    TextButton({ BrowserSession.closePopup() }) { Text("✕ Login window बंद करें") }
+                    key(popup) {
+                        AndroidView(factory = { popup.also { (it.parent as? ViewGroup)?.removeView(it) } },
+                            modifier = Modifier.weight(1f).fillMaxWidth())
+                    }
+                } else {
+                    AndroidView(
+                        factory = { ctx -> BrowserSession.webView(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        onRelease = { (it.parent as? ViewGroup)?.removeView(it) }
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ BrowserSession.back() }) { Icon(Icons.Rounded.ChevronLeft, "Back") }
                 IconButton({ BrowserSession.forward() }) { Icon(Icons.Rounded.ChevronRight, "Forward") }
