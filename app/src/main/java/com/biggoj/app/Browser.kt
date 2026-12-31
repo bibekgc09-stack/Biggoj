@@ -60,6 +60,23 @@ object BrowserSession {
     var used by mutableStateOf(false)
     val steps = mutableStateListOf<String>()
     var pendingChat = 0L
+    var desktop by mutableStateOf(false)
+    private var mobileAgent = ""
+
+    private fun applyMode(web: WebView) {
+        web.settings.userAgentString = if (desktop)
+            mobileAgent.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)")
+                .replace("; wv", "").replace("Version/4.0 ", "").replace("Mobile ", "")
+        else mobileAgent
+    }
+
+    fun toggleDesktop(context: Context) {
+        desktop = !desktop
+        context.getSharedPreferences("biggoj_browser", 0).edit().putBoolean("desktop", desktop).apply()
+        val web = view ?: return
+        applyMode(web)
+        web.reload()
+    }
 
     fun saved(context: Context, key: String): List<String> {
         val a = JSONArray(context.getSharedPreferences("biggoj_browser", 0).getString(key, "[]"))
@@ -152,11 +169,17 @@ object BrowserSession {
                 loading = false
                 url = u
                 title = v.title.orEmpty()
+                if (desktop) v.evaluateJavascript("(function(){var t=document.querySelector('meta[name=viewport]');" +
+                    "if(!t){t=document.createElement('meta');t.name='viewport';document.head.appendChild(t);}" +
+                    "t.setAttribute('content','width=1280');})()", null)
                 if (u == "about:blank") url = "" else remember(v.context, "history", u)
                 CookieManager.getInstance().flush()
             }
             override fun doUpdateVisitedHistory(v: WebView, u: String, reload: Boolean) { url = u }
         }
+        mobileAgent = web.settings.userAgentString
+        desktop = activity.getSharedPreferences("biggoj_browser", 0).getBoolean("desktop", false)
+        applyMode(web)
         val m = activity.resources.displayMetrics
         web.measure(View.MeasureSpec.makeMeasureSpec(m.widthPixels, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(m.heightPixels, View.MeasureSpec.EXACTLY))
@@ -412,6 +435,7 @@ fun BrowserScreen(onAiWork: () -> Unit) {
                         item("Bookmarks") { listKey = "bookmarks" }()
                         item("History") { listKey = "history" }()
                         item("✦ Let AI work on this page") { if (BrowserSession.url.isNotEmpty()) onAiWork() }()
+                        item(if (BrowserSession.desktop) "✓ Desktop site" else "Desktop site") { BrowserSession.toggleDesktop(context) }()
                         item("Chat पर वापस") { BrowserSession.fullScreen = false }()
                         item("✕ Close browser") { BrowserSession.close() }()
                     }
