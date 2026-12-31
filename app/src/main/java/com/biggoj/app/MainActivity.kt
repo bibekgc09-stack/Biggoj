@@ -85,11 +85,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = isSystemInDarkTheme()
             val scheme = if (dark) darkColorScheme(
-                primary = Color.White, onPrimary = Color.Black, background = Color(0xFF111111),
-                surface = Color(0xFF1B1B1B), surfaceVariant = Color(0xFF2A2A2A)
+                primary = Color(0xFFB7A8FF), onPrimary = Color(0xFF1E1065), secondary = Color(0xFF5EEAD4),
+                secondaryContainer = Color(0xFF3B2F7A), background = Color(0xFF100D1F),
+                surface = Color(0xFF1A1630), surfaceVariant = Color(0xFF2A2347)
             ) else lightColorScheme(
-                primary = Color(0xFF191919), onPrimary = Color.White, background = Color(0xFFEFEFEF),
-                surface = Color.White, surfaceVariant = Color(0xFFF2F2F2)
+                primary = Color(0xFF6D4AE8), onPrimary = Color.White, secondary = Color(0xFF0F9D8A),
+                secondaryContainer = Color(0xFFDDD3FF), background = Color(0xFFF1ECFF),
+                surface = Color(0xFFFFFDFF), surfaceVariant = Color(0xFFEDE7FF)
             )
             MaterialTheme(colorScheme = scheme) { BiggojApp() }
         }
@@ -306,7 +308,7 @@ private fun BiggojApp() {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     TextButton({ picker2 = true }) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(models.firstOrNull { it.first == pick }?.second ?: "Auto", fontSize = 19.sp, maxLines = 1, color = MaterialTheme.colorScheme.onBackground)
+                            Text(models.firstOrNull { it.first == pick }?.second ?: "Auto", fontSize = 15.sp, maxLines = 1, color = MaterialTheme.colorScheme.primary)
                             if (pick == "opus-agent" && model.isNotEmpty()) Text(model, fontSize = 11.sp, maxLines = 1, color = Color.Gray)
                         }
                         Icon(Icons.Rounded.KeyboardArrowDown, "Choose model", tint = Color.Gray)
