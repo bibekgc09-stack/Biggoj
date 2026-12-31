@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,22 +29,23 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Load signing key
+      - name: Restore permanent signing key
         env:
-          KS_B64: ${{ secrets.BIGGOJ_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.BIGGOJ_KEYSTORE_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.BIGGOJ_KEYSTORE_B64 }}
         run: |
-          if [ -z "$KS_B64" ]; then echo "No signing key available; using debug key"; exit 0; fi
-          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/biggoj.jks"
-          ALIAS=$(keytool -list -v -keystore "$RUNNER_TEMP/biggoj.jks" -storepass "$KS_PASS" | sed -n 's/^Alias name: //p' | head -1)
-          test -n "$ALIAS"
-          echo "BIGGOJ_KEYSTORE_FILE=$RUNNER_TEMP/biggoj.jks" >> "$GITHUB_ENV"
-          echo "BIGGOJ_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+          test -n "$KEYSTORE_B64" || { echo "Signing key secret missing"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/biggoj.p12"
 
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
         env:
+          BIGGOJ_KEYSTORE: ${{ runner.temp }}/biggoj.p12
           BIGGOJ_KEYSTORE_PASSWORD: ${{ secrets.BIGGOJ_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify signing certificate
+        run: |
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i "d6e42240319c3cedb12aac8b91dbeaec493bd7fcf9b2d3709de65c3b1f263aa7"
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
@@ -53,3 +54,11 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish pre-release
+        if: github.ref == 'refs/heads/feat/live-browser-agent'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Biggoj-live-browser.apk
+          gh release create "live-browser-${{ github.run_number }}" Biggoj-live-browser.apk --target "${{ github.sha }}" --prerelease --title "Biggoj Live Browser (test build ${{ github.run_number }})" --notes "Debug test build of feat/live-browser-agent. Not tested on a phone yet."

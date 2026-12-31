@@ -76,9 +76,9 @@ suspend fun agentRun(
     approve: suspend (String, String) -> Boolean
 ): Pair<String, String> = withContext(Dispatchers.IO) {
     val prefs = c.getSharedPreferences("biggoj", 0)
-    val mcp = McpClient(prefs.getString("mcpUrl", "").orEmpty(), prefs.getString("mcpKey", "").orEmpty())
-    mcp.connect()
-    val list = mcp.tools()
+    val mcpUrl = prefs.getString("mcpUrl", "").orEmpty()
+    val mcp = McpClient(mcpUrl, prefs.getString("mcpKey", "").orEmpty())
+    val list = if (mcpUrl.isEmpty()) JSONArray() else { mcp.connect(); mcp.tools() }
     val tools = JSONArray()
     val allowed = mutableSetOf<String>()
     for (i in 0 until list.length()) {
@@ -91,7 +91,8 @@ suspend fun agentRun(
             .put("description", t.optString("description").take(600))
             .put("parameters", slim(t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"), 0))))
     }
-    repeat(8) {
+    BrowserSession.tools().forEach { tools.put(it) }
+    repeat(12) {
         val con = URL(endpoint).openConnection() as HttpURLConnection
         con.requestMethod = "POST"
         con.connectTimeout = 15000
@@ -114,11 +115,15 @@ suspend fun agentRun(
             val name = fn.getString("name")
             val args = fn.optString("arguments", "{}")
             val readOnly = name.endsWith("SEARCH_TOOLS") || name.endsWith("GET_TOOL_SCHEMAS")
-            val result = if (name !in allowed) "Tool not allowed"
+            val result = if (name.startsWith("browser_")) try {
+                BrowserSession.run(c, name, JSONObject(args.ifBlank { "{}" }), approve)
+            } catch (e: Exception) { "Tool error: ${e.message}" }
+            else if (name !in allowed) "Tool not allowed"
             else if (!readOnly && !approve(name, args)) "User denied this action"
             else try { mcp.call(name, JSONObject(args.ifBlank { "{}" })) } catch (e: Exception) { "Tool error: ${e.message}" }
+            if (result == LOGIN_MESSAGE) return@withContext LOGIN_MESSAGE to json.optString("model")
             messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", result.take(7000)))
         }
     }
-    "काम 8 steps में पूरा नहीं हुआ। छोटा काम देकर फिर कोशिश करें।" to model
+    "काम 12 steps में पूरा नहीं हुआ। छोटा काम देकर फिर कोशिश करें।" to model
 }
