@@ -92,9 +92,20 @@ suspend fun agentRun(
             .put("description", t.optString("description").take(600))
             .put("parameters", slim(t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"), 0))))
     }
+    if (Builder.token(c).isNotEmpty()) {
+        Builder.tools().forEach { tools.put(it) }
+        messages.put(JSONObject().put("role", "system").put("content", Builder.instructions(c)))
+        // system message सबसे ऊपर रहे
+        val reordered = JSONArray().put(messages.getJSONObject(messages.length() - 1))
+        for (i in 0 until messages.length() - 1) reordered.put(messages.get(i))
+        while (messages.length() > 0) messages.remove(0)
+        for (i in 0 until reordered.length()) messages.put(reordered.get(i))
+    }
+    Builder.approved = false
+    Builder.builds = 0
     WebTools.tools().forEach { tools.put(it) }
     BrowserSession.tools().forEach { tools.put(it) }
-    repeat(12) {
+    repeat(30) {
         ensureActive()
         val started = System.currentTimeMillis()
         val con = URL(endpoint).openConnection() as HttpURLConnection
@@ -126,8 +137,12 @@ suspend fun agentRun(
             val args = fn.optString("arguments", "{}")
             val readOnly = name.endsWith("SEARCH_TOOLS") || name.endsWith("GET_TOOL_SCHEMAS")
             val web = name == "web_search" || name == "read_page"
-            if (!web && !name.startsWith("browser_")) BrowserSession.steps.add("🔧 $name")
-            val result = if (web) try {
+            if (!web && !Builder.handles(name) && !name.startsWith("browser_")) BrowserSession.steps.add("🔧 $name")
+            val result = if (Builder.handles(name)) try {
+                Builder.run(c, name, JSONObject(args.ifBlank { "{}" }), approve)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { "Tool error: ${e.message}" }
+            else if (web) try {
                 val input = JSONObject(args.ifBlank { "{}" })
                 val value = input.optString(if (name == "web_search") "query" else "url")
                 val risky = BrowserSession.used || (name == "read_page" && value.contains("?"))
@@ -145,5 +160,5 @@ suspend fun agentRun(
             messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", result.take(7000)))
         }
     }
-    "काम 12 steps में पूरा नहीं हुआ। छोटा काम देकर फिर कोशिश करें।" to model
+    "काम 30 steps में पूरा नहीं हुआ। छोटा काम देकर फिर कोशिश करें।" to model
 }
