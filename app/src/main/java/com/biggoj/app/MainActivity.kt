@@ -197,6 +197,7 @@ private fun BiggojApp() {
     var agent by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var picker2 by remember { mutableStateOf(false) }
+    var askToken by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(context.getSharedPreferences("biggoj", 0).getString("pick", "opus-agent").orEmpty()) }
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var approval by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
@@ -330,6 +331,7 @@ private fun BiggojApp() {
                         Box {
                             RoundButton(Icons.Rounded.MoreHoriz, "More") { menu = true }
                             DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("GitHub token") }, onClick = { askToken = true; menu = false })
                                 DropdownMenuItem(text = { Text("Browser खोलें") }, onClick = {
                                     BrowserSession.used = true; BrowserSession.chatId = current; BrowserSession.fullScreen = true; menu = false
                                 })
@@ -442,6 +444,22 @@ private fun BiggojApp() {
                 }
             }
         }
+    }
+    if (askToken) {
+        var value by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { askToken = false }, title = { Text("GitHub token") },
+            text = {
+                Column {
+                    Text("App बनाने के लिए। Token सिर्फ़ इस phone में रहता है और api.github.com को जाता है।")
+                    OutlinedTextField(value, { value = it }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            },
+            confirmButton = { TextButton({
+                context.getSharedPreferences("biggoj", 0).edit().putString("ghToken", value.trim()).apply()
+                askToken = false
+            }) { Text("Save") } },
+            dismissButton = { TextButton({ askToken = false }) { Text("Cancel") } })
     }
     if (BrowserSession.fullScreen) BrowserScreen {
         BrowserSession.fullScreen = false
